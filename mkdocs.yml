@@ -11,3 +11,7 @@ plugins:
   - search
   - mkdocstrings
   - autorefs
+
+markdown_extensions:
+  - admonition
+  - github-callouts
