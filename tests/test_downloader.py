@@ -1,6 +1,7 @@
 """
 Tests for the downloader classes (GDCFileDownloader, IDCFileDownloader, TCIAFileDownloader).
 """
+import json
 import os
 import pytest
 import responses
@@ -222,104 +223,34 @@ class TestTCIAFileDownloader:
 class TestIDCFileDownloader:
     """Tests for IDCFileDownloader class."""
 
-    def test_init(self, temp_dir, sample_manifest_file, sample_cohort_data):
-        """Test IDCFileDownloader initialization."""
-        downloader = IDCFileDownloader(temp_dir, MAX_WORKERS=4)
+    def test_init_with_filters(self, temp_dir):
+        """Test initialization with modality filters."""
+        downloader = IDCFileDownloader(temp_dir, MAX_WORKERS=4, include=["CT", "MR"])
 
         assert downloader.save_directory == temp_dir
         assert downloader.MAX_WORKERS == 4
-        assert downloader.idc_api_preamble == "https://api.imaging.datacommons.cancer.gov/v2"
-
-    @responses.activate
-    def test_make_api_call_success(self, temp_dir, sample_manifest_file, sample_cohort_data):
-        """Test successful API call to IDC."""
-        test_url = "https://api.imaging.datacommons.cancer.gov/v2/test"
-        responses.add(
-            responses.POST,
-            test_url,
-            json={"status": "success"},
-            status=200
-        )
-
-        downloader = IDCFileDownloader(temp_dir, MAX_WORKERS=4)
-
-        result = downloader.make_api_call(test_url, {}, {})
-        assert result["status"] == "success"
-
-    @responses.activate
-    def test_make_api_call_retry(self, temp_dir, sample_manifest_file, sample_cohort_data):
-        """Test API call retry on failure."""
-        test_url = "https://api.imaging.datacommons.cancer.gov/v2/test"
-        # First call fails, second succeeds
-        responses.add(
-            responses.POST,
-            test_url,
-            status=500
-        )
-        responses.add(
-            responses.POST,
-            test_url,
-            json={"status": "success"},
-            status=200
-        )
-
-        downloader = IDCFileDownloader(temp_dir, MAX_WORKERS=4)
-
-        result = downloader.make_api_call(test_url, {}, {})
-        assert result["status"] == "success"
-        assert len(responses.calls) == 2
-
-    def test_init_with_filters(self, temp_dir, sample_manifest_file, sample_cohort_data):
-        """Test initialization with modality filters."""
-        downloader = IDCFileDownloader(
-            temp_dir,
-            MAX_WORKERS=4,
-            include=["CT", "MR"]
-        )
-
         assert downloader.include == ["CT", "MR"]
+        assert downloader.exclude == []
 
-    @patch('app.med_minds.downloader.storage.Client.create_anonymous_client')
-    def test_download_dicom_files(self, mock_create_client, temp_dir, sample_manifest_file, sample_cohort_data):
-        """Test DICOM file download from GCS."""
-        mock_client = MagicMock()
-        mock_bucket = MagicMock()
-        mock_blob = MagicMock()
+    def test_process_cases(self, temp_dir):
+        """Test that the manifest's IDC series go to idc-index in one call, honoring the filters."""
+        manifest = [
+            {"PatientID": "TCGA-01",
+             "Aligned Reads": [{"file_id": "file-1"}],
+             "CT": [{"SeriesInstanceUID": "ct-1", "source": "IDC"}, {"SeriesInstanceUID": "ct-1", "source": "IDC"}],
+             "MR": [{"SeriesInstanceUID": "mr-1", "source": "IDC"}],
+             "SM": [{"SeriesInstanceUID": "sm-1", "source": "IDC"}]},
+            {"PatientID": "TCGA-02", "CT": [{"SeriesInstanceUID": "ct-2", "source": "TCIA"}]},
+        ]
+        with open(os.path.join(temp_dir, "manifest.json"), "w") as f:
+            json.dump(manifest, f)
 
-        mock_create_client.return_value = mock_client
-        mock_client.bucket.return_value = mock_bucket
-        mock_bucket.blob.return_value = mock_blob
+        client = MagicMock()
+        with patch("app.med_minds.downloader.idc_client", return_value=client):
+            IDCFileDownloader(temp_dir).process_cases()
+            IDCFileDownloader(temp_dir, include=["MR"]).process_cases()
+            IDCFileDownloader(temp_dir, exclude=["CT", "MR"]).process_cases()  # nothing left: no call
 
-        downloader = IDCFileDownloader(temp_dir, MAX_WORKERS=4)
-
-        merged_data = [{
-            "SeriesInstanceUID": "series-1",
-            "GCS_URL": "gs://bucket/path/file.dcm",
-            "Modality": "CT",
-            "Patient_ID": "TCGA-01"
-        }]
-
-        with patch('app.med_minds.downloader.os.makedirs'):
-            downloader.download_dicom_files(merged_data)
-
-        # Verify storage client was created
-        mock_create_client.assert_called()
-
-    def test_update_manifest(self, temp_dir, sample_manifest_file, sample_cohort_data):
-        """Test manifest update with IDC data."""
-        downloader = IDCFileDownloader(temp_dir, MAX_WORKERS=4)
-
-        merged_data = [{
-            "SeriesInstanceUID": "series-1",
-            "GCS_URL": "gs://bucket/path/to/series-1/file.dcm",
-            "Modality": "CT",
-            "Patient_ID": "TCGA-01",
-            "Collection_ID": "TCGA-LUAD"
-        }]
-
-        # The update_manifest method takes only merged_data, not patient_id
-        downloader.update_manifest(merged_data)
-
-        # Verify manifest was updated by checking the file exists and is valid
-        manifest_path = os.path.join(temp_dir, "manifest.json")
-        assert os.path.exists(manifest_path)
+        calls = client.download_from_selection.call_args_list
+        assert [c.kwargs["seriesInstanceUID"] for c in calls] == [["ct-1", "mr-1"], ["mr-1"]]
+        assert calls[0].kwargs["downloadDir"] == os.path.join(temp_dir, "raw")

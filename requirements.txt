@@ -36,3 +36,4 @@ pymysql
 cryptography
 rich
 psycopg2-binary
+idc-index

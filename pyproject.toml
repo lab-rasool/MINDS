@@ -66,7 +66,8 @@ dependencies = [
     "sqlalchemy",
     "psycopg2-binary",
     "cryptography",
-    "rich"
+    "rich",
+    "idc-index",
 ]
 
 [project.urls]

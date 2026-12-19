@@ -46,6 +46,7 @@ requirements = [
     "psycopg2-binary",
     "cryptography",
     "rich",
+    "idc-index",
 ]
 
 setup(

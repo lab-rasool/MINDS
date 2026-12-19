@@ -85,30 +85,23 @@ def sample_gdc_response():
 
 
 @pytest.fixture
-def sample_idc_response():
-    """Sample IDC API response for testing."""
-    return {
-        "series_manifest": [
-            {
-                "PatientID": "TCGA-01",
-                "StudyInstanceUID": "study-uid-1",
-                "SeriesInstanceUID": "series-uid-1",
-                "Modality": "CT",
-                "GCS_URL": "gs://bucket/path/to/file1.dcm",
-                "Collection_ID": "TCGA-LUAD",
-                "crdc_series_uuid": "idc-series-1"
-            },
-            {
-                "PatientID": "TCGA-01",
-                "StudyInstanceUID": "study-uid-2",
-                "SeriesInstanceUID": "series-uid-2",
-                "Modality": "MR",
-                "GCS_URL": "gs://bucket/path/to/file2.dcm",
-                "Collection_ID": "TCGA-LUAD",
-                "crdc_series_uuid": "idc-series-2"
-            }
-        ]
-    }
+def sample_idc_index():
+    """Rows of idc-index's series index (IDCClient().index) for testing."""
+    url = "s3://idc-open-data/{}/*"
+    return pd.DataFrame([
+        {"PatientID": "TCGA-01", "Modality": "CT", "collection_id": "tcga_luad", "StudyInstanceUID": "study-uid-1",
+         "SeriesInstanceUID": "series-uid-1", "SeriesDescription": "CHEST", "crdc_series_uuid": "idc-series-1",
+         "series_aws_url": url.format("idc-series-1"), "series_size_MB": 10.0, "instanceCount": 100},
+        {"PatientID": "TCGA-01", "Modality": "MR", "collection_id": "tcga_luad", "StudyInstanceUID": "study-uid-2",
+         "SeriesInstanceUID": "series-uid-2", "SeriesDescription": None, "crdc_series_uuid": "idc-series-2",
+         "series_aws_url": url.format("idc-series-2"), "series_size_MB": 2.5, "instanceCount": 20},
+        {"PatientID": "TCGA-02", "Modality": "SM", "collection_id": "tcga_luad", "StudyInstanceUID": "study-uid-3",
+         "SeriesInstanceUID": "series-uid-3", "SeriesDescription": "slide", "crdc_series_uuid": "idc-series-3",
+         "series_aws_url": url.format("idc-series-3"), "series_size_MB": 500.0, "instanceCount": 3},
+        {"PatientID": "TCGA-99", "Modality": "CT", "collection_id": "tcga_kirc", "StudyInstanceUID": "study-uid-4",
+         "SeriesInstanceUID": "series-uid-4", "SeriesDescription": "ABD", "crdc_series_uuid": "idc-series-4",
+         "series_aws_url": url.format("idc-series-4"), "series_size_MB": 1.0, "instanceCount": 10},
+    ])
 
 
 @pytest.fixture
