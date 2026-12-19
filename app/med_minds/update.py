@@ -16,6 +16,8 @@ from rich.progress import (
 )
 from rich.status import Status
 
+from . import pdc
+
 console = Console()
 
 
@@ -241,6 +243,13 @@ class MINDSUpdater:
                 border_style="green",
             )
         )
+
+    def fetch_pdc(self):
+        """Write PDC's study, case, diagnosis and report tables as TSV files next to the GDC exports."""
+        with StatusManager.status("[bold cyan]Fetching PDC studies...", spinner="dots") as status:
+            os.makedirs(self.temp_folder, exist_ok=True)
+            pdc.write_tsv(pdc.fetch(), self.temp_folder)
+            status.update("[bold green]PDC tables fetched")
 
     def get_temp_folder(self):
         return self.temp_folder

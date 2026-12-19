@@ -94,3 +94,93 @@ aws cloudformation delete-stack --stack-name <stack name>
 ```
 
 Deleting the stack keeps a final RDS snapshot.
+
+## Data lake
+
+`minds-lake.yaml` is a second, optional stack. It keeps GDC, PDC and IDC metadata in S3 and lets AWS do what `update()` and the `Aggregator` do on the instance. The PostgreSQL stack keeps working without it, and it doesn't need the PostgreSQL stack.
+
+Every 12 hours, an EventBridge schedule starts a Step Functions state machine:
+
+1. **Ingest.** A Lambda function (`lake/ingest.py`) runs once for each source, all five at the same time. It copies the source's newest release into `s3://<LakeBucket>/raw/<source>/release=<release>/`:
+   - `gdc_clinical` and `gdc_biospecimen`: GDC's clinical and biospecimen exports, the same TSVs that `update()` loads;
+   - `gdc_files`: metadata of every open-access GDC file and its cases;
+   - `pdc`: PDC's studies, cases, diagnoses and study reports;
+   - `idc`: IDC's series index, from the `idc-index-data` wheel on PyPI (its checksum is checked).
+
+   A release that's already in S3 is skipped. If a source fails, the lake keeps its previous release, and the run is marked failed at the end.
+2. **Check for new releases.** If no source had a new release, the run stops here.
+3. **Glue ETL job** (`lake_etl.py`, Glue 5.0 Spark). It writes Parquet tables under `curated/current/<table>/` and keeps each release under `curated/history/<table>/release=<release>/`. The GDC and PDC tables match the PostgreSQL ones: same names, rows and column names (lowercased), with the same values read as missing. The job also builds:
+   - `gdc_files`: open-access GDC files, one row per file and case;
+   - `idc_series`: IDC's series index;
+   - `cases`: one row per patient, with `in_gdc`, `in_pdc` and `in_idc` flags and a `sources` summary such as `GDC + PDC`. A patient is a GDC case, a PDC case with no GDC case in MINDS, or an IDC patient with no GDC case. PDC cases join GDC cases through the GDC link that PDC keeps, and IDC patients join through the submitter ID, as in the aggregator;
+   - `files`: every GDC file, PDC study report and IDC series, one row per file and patient.
+4. **Glue crawlers.** They catalog the tables in the Glue databases `minds` (current) and `minds_history` (every release, partitioned by `release`). They crawl the curated Parquet, not the raw files, because names like GDC's `cases.case_id` aren't valid column names in Athena.
+5. **Redshift Spectrum schemas.** It creates the external schemas `lake` and `lake_history` in Redshift Serverless the first time, and leaves them alone after that.
+
+**Lake Formation** governs the tables. The `curated/` location is registered with it, and the two databases give new tables no IAM-only access, so a principal needs a Lake Formation grant to read them. The stack grants `SELECT` on every table, now and later, to:
+- the admin role (`AdminRoleArn`);
+- the MINDS instance (`InstanceRoleName`);
+- Redshift;
+- Quick Sight's role (current tables only).
+
+Lake Formation checks Quick Sight's Athena queries against the signed-in Quick Sight user as well, so each Quick Sight user who reads the lake needs a grant of their own (see `lake_dashboard.py`).
+
+To grant someone else, use `aws lakeformation grant-permissions` or the Lake Formation console.
+
+To query, use any of these:
+- **Athena**, in the `minds` workgroup, for example from the SDK with `MINDS_BACKEND=athena`;
+- **Redshift Serverless**, in Query Editor v2: `SELECT * FROM lake.cases LIMIT 10`;
+- **Quick Sight**, through an Athena data source that uses the stack's `QuickSightRoleArn`. `python deploy/aws/lake_dashboard.py --stack <stack> --user <Quick Sight user>` creates that data source, a dashboard of clinical charts and of patients by source, and the user's Lake Formation grant.
+
+### Deploy the lake
+
+The stack needs a Lake Formation data lake admin to make its grants. Make the role that deploys it an admin, and keep the account's other settings:
+
+```bash
+ROLE=arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AWSAdministratorAccess_<id>
+aws lakeformation get-data-lake-settings --query DataLakeSettings --output json > lf.json
+python3 -c "import json; s = json.load(open('lf.json')); s['DataLakeAdmins'].append({'DataLakePrincipalIdentifier': '$ROLE'}); json.dump(s, open('lf.json', 'w'))"
+aws lakeformation put-data-lake-settings --data-lake-settings file://lf.json
+```
+
+`aws cloudformation package` uploads the Lambda code and the Glue script. `lake/pdc.py` is a link to `app/med_minds/pdc.py`, so the ingest uses the SDK's PDC client.
+
+```bash
+aws cloudformation package --template-file deploy/aws/minds-lake.yaml --s3-bucket <ArtifactsBucket> --s3-prefix lake \
+  --output-template-file /tmp/minds-lake.yaml
+aws cloudformation deploy --stack-name minds-lake --template-file /tmp/minds-lake.yaml --s3-bucket <ArtifactsBucket> \
+  --s3-prefix lake --capabilities CAPABILITY_IAM --parameter-overrides VpcId=vpc-... \
+  IngestSubnetIds=subnet-...,subnet-... RedshiftSubnetIds=subnet-...,subnet-... EndpointsSecurityGroupId=sg-... \
+  AdminRoleArn=$ROLE InstanceRoleName=<the minds stack's InstanceRole> ArtifactsBucket=<ArtifactsBucket>
+```
+
+The ingest subnets need outbound HTTPS to `api.gdc.cancer.gov`, `portal.gdc.cancer.gov`, `pdc.cancer.gov`, `pypi.org` and `files.pythonhosted.org`, and to AWS APIs. Redshift needs no outbound access.
+
+The first refresh starts on the schedule. To start it now, and to rebuild even when no release is new:
+
+```bash
+aws stepfunctions start-execution --state-machine-arn <RefreshStateMachine> --input '{"force": true}'
+```
+
+The Glue databases and the Athena workgroup have fixed names (`minds`, `minds_history`, `minds`), which are the SDK's defaults, so an account has one lake.
+
+### Lake cost
+
+A few dollars a month, plus Quick Sight users:
+
+| Item | Cost |
+|---|---|
+| Glue ETL job, 2 DPU for about 5 minutes per new release | ~$0.10 a run |
+| Glue crawlers | ~$0.05 a run |
+| Lambda, Step Functions | under $1 a month |
+| S3, about 1 GB per release | ~$0.03 a month per release |
+| Athena | $5 per TB scanned; a query of the whole lake scans about 1 GB |
+| Redshift Serverless, 4 RPU | $0.375 per RPU-hour, billed only while queries run |
+| Quick Sight Enterprise | ~$24 per author and $3 per reader per month |
+
+### Tear down the lake
+
+```bash
+aws s3 rm s3://<LakeBucket> --recursive
+aws cloudformation delete-stack --stack-name minds-lake
+```

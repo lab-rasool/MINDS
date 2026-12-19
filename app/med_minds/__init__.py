@@ -1,19 +1,23 @@
 import json
 import os
 
+from dotenv import load_dotenv
 from rich.console import Console
 from rich.table import Table
 
 from .aggregator import Aggregator
-from .database import DatabaseManager
+from .database import AthenaManager, DatabaseManager
 from .downloader import (
     GDCFileDownloader,
     IDCFileDownloader,
+    PDCFileDownloader,
     TCIAFileDownloader,
 )
 from .update import MINDSUpdater
 
-db = DatabaseManager()
+load_dotenv(".env")
+# MINDS_BACKEND=athena queries the AWS data lake; the default is the self-hosted PostgreSQL database
+db = AthenaManager() if os.getenv("MINDS_BACKEND", "").lower() == "athena" else DatabaseManager()
 console = Console()
 
 
@@ -94,11 +98,16 @@ class Cohort:
             os.makedirs(output_dir)
 
     def generate_manifest(self):
-        aggregator = Aggregator(self.data, self.output_dir)
-        aggregator.generate_manifest()
+        aggregator = Aggregator(self.data, self.output_dir, db=db)
+        if isinstance(db, AthenaManager):
+            aggregator.generate_manifest_from_lake()  # the lake's file tables, no API calls
+        else:
+            aggregator.generate_manifest()
+        aggregator.add_pdc()
 
     def download(
-        self, threads: int = 4, include: list = None, exclude: list = None, use_idc: bool = True
+        self, threads: int = 4, include: list = None, exclude: list = None, use_idc: bool = True,
+        use_pdc: bool = True,
     ):
         """
         Download files from data sources.
@@ -108,6 +117,7 @@ class Cohort:
             include (list): List of modalities to include (if None, include all)
             exclude (list): List of modalities to exclude
             use_idc (bool): If True, use IDC for imaging data (default). If False, use TCIA (deprecated).
+            use_pdc (bool): If True (default), download the PDC study reports in the manifest.
         """
         if not os.path.exists(self.manifest_file):
             raise FileNotFoundError(
@@ -128,6 +138,11 @@ class Cohort:
                 stacklevel=2,
             )
             self._download_tcia_files(threads, include=include, exclude=exclude)
+
+        if use_pdc:
+            PDCFileDownloader(
+                self.output_dir, MAX_WORKERS=threads, include=include, exclude=exclude
+            ).process_cases()
 
     def include(self, modalities):
         print(f"Only including {modalities} modalities in download")
@@ -230,4 +245,8 @@ def update(skip_download=False):
     updater = MINDSUpdater()
     if not skip_download:
         updater.threaded_update()
+        try:
+            updater.fetch_pdc()
+        except Exception as e:  # keep the GDC refresh; the PDC tables stay as they were
+            console.print(f"[bold red]Skipping PDC this time: {e}")
     db.update(updater.temp_folder)

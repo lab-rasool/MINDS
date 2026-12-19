@@ -1,0 +1,601 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  MINDS data lake: GDC, PDC and IDC metadata in S3, refreshed every 12 hours by Step Functions (Lambda ingest,
+  Glue ETL and crawlers), governed by Lake Formation, queried with Athena, Redshift Serverless and Quick Sight.
+  Package it first: aws cloudformation package (see README.md).
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  IngestSubnetIds:
+    Description: Private subnets for the ingest function, with outbound HTTPS to GDC, PDC and PyPI
+    Type: List<AWS::EC2::Subnet::Id>
+  RedshiftSubnetIds:
+    Description: Private subnets for Redshift Serverless
+    Type: List<AWS::EC2::Subnet::Id>
+  EndpointsSecurityGroupId:
+    Description: >-
+      Security group of the VPC's interface endpoints, if AWS APIs resolve to them; the stack admits the ingest
+      function to it. Leave empty if the subnets reach AWS APIs through a NAT.
+    Type: String
+    Default: ""
+  AdminRoleArn:
+    Description: >-
+      Role of the people who run the lake, which must be a Lake Formation data lake admin before you deploy (see
+      README.md). Include its path, for example
+      arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AWSAdministratorAccess_<id>.
+    Type: String
+  InstanceRoleName:
+    Description: Role of the MINDS instance (stack minds.yaml), which gets read access to the lake. Leave empty if there's none.
+    Type: String
+    Default: ""
+  ArtifactsBucket:
+    Description: Bucket that aws cloudformation package uploaded the code to (the Glue job reads its script there)
+    Type: String
+  RedshiftBaseCapacity:
+    Description: Redshift Processing Units; Redshift Serverless bills only while queries run
+    Type: Number
+    Default: 4
+
+Conditions:
+  HasEndpointsSg: !Not [!Equals [!Ref EndpointsSecurityGroupId, ""]]
+  HasInstance: !Not [!Equals [!Ref InstanceRoleName, ""]]
+
+Resources:
+  # ---- Storage ----
+  Lake:
+    Type: AWS::S3::Bucket
+    Properties: # raw/<source>/release=<release>/, curated/current|history/<table>/, athena-results/
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: aws:kms } # the AWS managed key, aws/s3
+            BucketKeyEnabled: true
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: athena-results, Status: Enabled, Prefix: athena-results/, ExpirationInDays: 30 }
+          - { Id: uploads, Status: Enabled, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 } }
+
+  LakePolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Lake
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt Lake.Arn, !Sub "${Lake.Arn}/*"]
+            Condition: { Bool: { aws:SecureTransport: "false" } }
+          - Sid: CuratedOnlyThroughLakeFormation # IAM permissions alone can't read around the grants
+            Effect: Deny
+            Principal: "*"
+            Action: s3:GetObject
+            Resource: !Sub "${Lake.Arn}/curated/*"
+            Condition:
+              ArnNotEquals:
+                aws:PrincipalArn: [!GetAtt EtlRole.Arn, !GetAtt CrawlerRole.Arn, !GetAtt LakeAccessRole.Arn]
+
+  # ---- Ingest ----
+  IngestSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: MINDS lake ingest
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: "HTTPS to GDC, PDC, PyPI and AWS APIs" }
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-ingest" }]
+
+  EndpointsFromIngest:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasEndpointsSg
+    Properties:
+      GroupId: !Ref EndpointsSecurityGroupId
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      SourceSecurityGroupId: !Ref IngestSg
+      Description: !Sub MINDS lake ingest (stack ${AWS::StackName})
+
+  IngestRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }]
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole]
+      Policies:
+        - PolicyName: raw
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: s3:ListBucket, Resource: !GetAtt Lake.Arn, Condition: { StringLike: { s3:prefix: raw/* } } }
+              - { Effect: Allow, Action: [s3:PutObject, s3:AbortMultipartUpload], Resource: !Sub "${Lake.Arn}/raw/*" }
+
+  Ingest:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Copies the newest GDC, PDC or IDC release into the MINDS lake's raw zone
+      Code: lake/
+      Handler: ingest.handler
+      Runtime: python3.13
+      Architectures: [arm64]
+      MemorySize: 2048
+      EphemeralStorage: { Size: 2048 }
+      Timeout: 900
+      Role: !GetAtt IngestRole.Arn
+      Environment: { Variables: { LAKE_BUCKET: !Ref Lake } }
+      VpcConfig: { SubnetIds: !Ref IngestSubnetIds, SecurityGroupIds: [!Ref IngestSg] }
+
+  # ---- Glue: ETL job, catalog, crawlers ----
+  EtlRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: glue.amazonaws.com }, Action: sts:AssumeRole }]
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/service-role/AWSGlueServiceRole]
+      Policies:
+        - PolicyName: lake
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: s3:ListBucket, Resource: !GetAtt Lake.Arn }
+              - { Effect: Allow, Action: s3:GetObject, Resource: [!Sub "${Lake.Arn}/raw/*", !Sub "${Lake.Arn}/curated/*", !Sub "arn:aws:s3:::${ArtifactsBucket}/*"] }
+              - { Effect: Allow, Action: [s3:PutObject, s3:DeleteObject], Resource: !Sub "${Lake.Arn}/curated/*" }
+
+  Etl:
+    Type: AWS::Glue::Job
+    Properties:
+      Name: !Sub ${AWS::StackName}-etl
+      Description: Builds the curated Parquet tables from the newest raw release of each source
+      Role: !GetAtt EtlRole.Arn
+      GlueVersion: "5.0"
+      WorkerType: G.1X
+      NumberOfWorkers: 2
+      Timeout: 60
+      MaxRetries: 0
+      ExecutionProperty: { MaxConcurrentRuns: 1 }
+      Command: { Name: glueetl, PythonVersion: "3", ScriptLocation: lake_etl.py }
+      DefaultArguments: { "--lake": !Ref Lake, "--job-language": python }
+
+  Database:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: minds
+        Description: MINDS data lake, newest release (GDC, PDC, IDC)
+        CreateTableDefaultPermissions: [] # tables are governed by Lake Formation grants, not IAM alone
+
+  HistoryDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: minds_history
+        Description: MINDS data lake, every release, partitioned by release
+        CreateTableDefaultPermissions: []
+
+  CrawlerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: glue.amazonaws.com }, Action: sts:AssumeRole }]
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/service-role/AWSGlueServiceRole]
+      Policies:
+        - PolicyName: curated
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: s3:ListBucket, Resource: !GetAtt Lake.Arn, Condition: { StringLike: { s3:prefix: curated/* } } }
+              - { Effect: Allow, Action: s3:GetObject, Resource: !Sub "${Lake.Arn}/curated/*" }
+
+  # Every folder under curated/current/ and curated/history/ is one table (level 4: bucket = 1)
+  CurrentCrawler:
+    Type: AWS::Glue::Crawler
+    Properties:
+      Name: !Sub ${AWS::StackName}-current
+      Role: !GetAtt CrawlerRole.Arn
+      DatabaseName: !Ref Database
+      Targets: { S3Targets: [{ Path: !Sub "s3://${Lake}/curated/current/" }] }
+      SchemaChangePolicy: { UpdateBehavior: UPDATE_IN_DATABASE, DeleteBehavior: LOG }
+      Configuration: '{"Version":1.0,"Grouping":{"TableLevelConfiguration":4}}'
+
+  HistoryCrawler:
+    Type: AWS::Glue::Crawler
+    Properties:
+      Name: !Sub ${AWS::StackName}-history
+      Role: !GetAtt CrawlerRole.Arn
+      DatabaseName: !Ref HistoryDatabase
+      Targets: { S3Targets: [{ Path: !Sub "s3://${Lake}/curated/history/" }] }
+      SchemaChangePolicy: { UpdateBehavior: UPDATE_IN_DATABASE, DeleteBehavior: LOG }
+      Configuration: '{"Version":1.0,"Grouping":{"TableLevelConfiguration":4},"CrawlerOutput":{"Partitions":{"AddOrUpdateBehavior":"InheritFromTable"}}}'
+
+  # ---- Lake Formation ----
+  LakeAccessRole: # Lake Formation reads curated/ with it on behalf of Athena, Redshift and Quick Sight
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: lakeformation.amazonaws.com }, Action: sts:AssumeRole }]
+      Policies:
+        - PolicyName: curated
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: s3:ListBucket, Resource: !GetAtt Lake.Arn, Condition: { StringLike: { s3:prefix: curated/* } } }
+              - { Effect: Allow, Action: s3:GetObject, Resource: !Sub "${Lake.Arn}/curated/*" }
+
+  CuratedLocation:
+    Type: AWS::LakeFormation::Resource
+    Properties:
+      ResourceArn: !Sub "${Lake.Arn}/curated"
+      RoleArn: !GetAtt LakeAccessRole.Arn
+      UseServiceLinkedRole: false
+
+  CrawlerLocation:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    DependsOn: CuratedLocation
+    Properties:
+      Principal: { DataLakePrincipalIdentifier: !GetAtt CrawlerRole.Arn }
+      Resource: { DataLocation: { CatalogId: !Ref AWS::AccountId, ResourceArn: !Sub "${Lake.Arn}/curated" } }
+      Permissions: [DATA_LOCATION_ACCESS]
+      PermissionsWithGrantOption: []
+
+  CrawlerTables:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    Properties:
+      Principal: { DataLakePrincipalIdentifier: !GetAtt CrawlerRole.Arn }
+      Resource: { Table: { CatalogId: !Ref AWS::AccountId, DatabaseName: !Ref Database, TableWildcard: {} } }
+      Permissions: [ALL]
+      PermissionsWithGrantOption: []
+
+  CrawlerHistoryTables:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    Properties:
+      Principal: { DataLakePrincipalIdentifier: !GetAtt CrawlerRole.Arn }
+      Resource: { Table: { CatalogId: !Ref AWS::AccountId, DatabaseName: !Ref HistoryDatabase, TableWildcard: {} } }
+      Permissions: [ALL]
+      PermissionsWithGrantOption: []
+
+  # Readers: SELECT on every table, now and later
+  AdminTables:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    Properties:
+      Principal: { DataLakePrincipalIdentifier: !Ref AdminRoleArn }
+      Resource: { Table: { CatalogId: !Ref AWS::AccountId, DatabaseName: !Ref Database, TableWildcard: {} } }
+      Permissions: [SELECT, DESCRIBE]
+      PermissionsWithGrantOption: []
+
+  AdminHistoryTables:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    Properties:
+      Principal: { DataLakePrincipalIdentifier: !Ref AdminRoleArn }
+      Resource: { Table: { CatalogId: !Ref AWS::AccountId, DatabaseName: !Ref HistoryDatabase, TableWildcard: {} } }
+      Permissions: [SELECT, DESCRIBE]
+      PermissionsWithGrantOption: []
+
+  InstanceTables:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    Condition: HasInstance
+    Properties:
+      Principal: { DataLakePrincipalIdentifier: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${InstanceRoleName}" }
+      Resource: { Table: { CatalogId: !Ref AWS::AccountId, DatabaseName: !Ref Database, TableWildcard: {} } }
+      Permissions: [SELECT, DESCRIBE]
+      PermissionsWithGrantOption: []
+
+  InstanceHistoryTables:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    Condition: HasInstance
+    Properties:
+      Principal: { DataLakePrincipalIdentifier: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${InstanceRoleName}" }
+      Resource: { Table: { CatalogId: !Ref AWS::AccountId, DatabaseName: !Ref HistoryDatabase, TableWildcard: {} } }
+      Permissions: [SELECT, DESCRIBE]
+      PermissionsWithGrantOption: []
+
+  RedshiftTables:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    Properties:
+      Principal: { DataLakePrincipalIdentifier: !GetAtt RedshiftRole.Arn }
+      Resource: { Table: { CatalogId: !Ref AWS::AccountId, DatabaseName: !Ref Database, TableWildcard: {} } }
+      Permissions: [SELECT, DESCRIBE]
+      PermissionsWithGrantOption: []
+
+  RedshiftHistoryTables:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    Properties:
+      Principal: { DataLakePrincipalIdentifier: !GetAtt RedshiftRole.Arn }
+      Resource: { Table: { CatalogId: !Ref AWS::AccountId, DatabaseName: !Ref HistoryDatabase, TableWildcard: {} } }
+      Permissions: [SELECT, DESCRIBE]
+      PermissionsWithGrantOption: []
+
+  QuickSightTables:
+    Type: AWS::LakeFormation::PrincipalPermissions
+    Properties:
+      Principal: { DataLakePrincipalIdentifier: !GetAtt QuickSightRole.Arn }
+      Resource: { Table: { CatalogId: !Ref AWS::AccountId, DatabaseName: !Ref Database, TableWildcard: {} } }
+      Permissions: [SELECT, DESCRIBE]
+      PermissionsWithGrantOption: []
+
+  # ---- Athena ----
+  Workgroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: minds # MINDS_ATHENA_WORKGROUP's default
+      Description: MINDS data lake queries
+      RecursiveDeleteOption: true
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        PublishCloudWatchMetricsEnabled: true
+        BytesScannedCutoffPerQuery: 10737418240 # 10 GB; the whole curated zone is about 1 GB
+        ResultConfiguration: { OutputLocation: !Sub "s3://${Lake}/athena-results/" }
+
+  # Athena access for the MINDS instance (the SDK's MINDS_BACKEND=athena) and for Quick Sight
+  LakeReader:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Query the MINDS data lake through Athena (Lake Formation grants decide which tables)
+      Roles: !If [HasInstance, [!Ref InstanceRoleName, !Ref QuickSightRole], [!Ref QuickSightRole]]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: [athena:StartQueryExecution, athena:GetQueryExecution, athena:GetQueryResults, athena:StopQueryExecution, athena:GetWorkGroup]
+            Resource: !Sub "arn:${AWS::Partition}:athena:${AWS::Region}:${AWS::AccountId}:workgroup/${Workgroup}"
+          - Effect: Allow
+            Action: [athena:ListWorkGroups, athena:ListDataCatalogs, athena:GetDataCatalog, athena:ListDatabases, athena:GetDatabase, athena:ListTableMetadata, athena:GetTableMetadata]
+            Resource: "*"
+          - Effect: Allow
+            Action: [glue:GetDatabase, glue:GetDatabases, glue:GetTable, glue:GetTables, glue:GetPartition, glue:GetPartitions, glue:BatchGetPartition]
+            Resource:
+              - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:catalog"
+              - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/minds*"
+              - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/minds*/*"
+          - { Effect: Allow, Action: lakeformation:GetDataAccess, Resource: "*" }
+          - { Effect: Allow, Action: [s3:GetBucketLocation, s3:ListBucket], Resource: !GetAtt Lake.Arn }
+          - { Effect: Allow, Action: [s3:GetObject, s3:PutObject, s3:AbortMultipartUpload], Resource: !Sub "${Lake.Arn}/athena-results/*" }
+
+  # ---- Redshift Serverless (Spectrum reads the lake through schemas lake and lake_history) ----
+  RedshiftRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: [redshift.amazonaws.com, redshift-serverless.amazonaws.com] }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: lake
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [glue:GetDatabase, glue:GetDatabases, glue:GetTable, glue:GetTables, glue:GetPartition, glue:GetPartitions, glue:BatchGetPartition]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:catalog"
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/minds*"
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/minds*/*"
+              - { Effect: Allow, Action: lakeformation:GetDataAccess, Resource: "*" }
+
+  RedshiftSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: MINDS Redshift Serverless (Query Editor v2 and the Data API need no inbound rules)
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - { IpProtocol: icmp, FromPort: -1, ToPort: -1, CidrIp: 127.0.0.1/32, Description: no egress }
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-redshift" }]
+
+  RedshiftSecret: # the admin login; the refresh uses it with the Data API to create the Spectrum schemas
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: MINDS Redshift Serverless admin
+      GenerateSecretString:
+        SecretStringTemplate: '{"username": "minds"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludeCharacters: "\"'@/\\ " # characters Redshift doesn't accept in passwords
+        RequireEachIncludedType: true
+
+  Namespace:
+    Type: AWS::RedshiftServerless::Namespace
+    Properties:
+      NamespaceName: !Ref AWS::StackName
+      DbName: dev
+      AdminUsername: minds
+      AdminUserPassword: !Sub "{{resolve:secretsmanager:${RedshiftSecret}:SecretString:password}}"
+      IamRoles: [!GetAtt RedshiftRole.Arn]
+      DefaultIamRoleArn: !GetAtt RedshiftRole.Arn
+
+  RedshiftWorkgroup:
+    Type: AWS::RedshiftServerless::Workgroup
+    Properties:
+      WorkgroupName: !Ref AWS::StackName
+      NamespaceName: !Ref Namespace
+      BaseCapacity: !Ref RedshiftBaseCapacity
+      PubliclyAccessible: false
+      SubnetIds: !Ref RedshiftSubnetIds
+      SecurityGroupIds: [!Ref RedshiftSg]
+
+  # ---- Quick Sight (its Athena data source uses this role) ----
+  QuickSightRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: quicksight.amazonaws.com }, Action: sts:AssumeRole }]
+
+  # ---- Orchestration: ingest -> (anything new?) -> ETL -> crawlers -> Redshift schemas ----
+  StateMachineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: states.amazonaws.com }, Action: sts:AssumeRole }]
+      Policies:
+        - PolicyName: refresh
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: lambda:InvokeFunction, Resource: !GetAtt Ingest.Arn }
+              - Effect: Allow
+                Action: [glue:StartJobRun, glue:GetJobRun, glue:GetJobRuns, glue:BatchStopJobRun]
+                Resource: !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:job/${Etl}"
+              - Effect: Allow
+                Action: [glue:StartCrawler, glue:GetCrawler]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:crawler/${CurrentCrawler}"
+                  - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:crawler/${HistoryCrawler}"
+              - Effect: Allow
+                Action: redshift-data:ExecuteStatement
+                Resource: !GetAtt RedshiftWorkgroup.Workgroup.WorkgroupArn
+              - { Effect: Allow, Action: secretsmanager:GetSecretValue, Resource: !Ref RedshiftSecret }
+
+  Refresh:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: !Sub ${AWS::StackName}-refresh
+      RoleArn: !GetAtt StateMachineRole.Arn
+      DefinitionSubstitutions:
+        Ingest: !GetAtt Ingest.Arn
+        Etl: !Ref Etl
+        CurrentCrawler: !Ref CurrentCrawler
+        HistoryCrawler: !Ref HistoryCrawler
+        Workgroup: !Ref RedshiftWorkgroup
+        Secret: !Ref RedshiftSecret
+      Definition:
+        Comment: 'Refresh the MINDS lake. Input {"force": true} rebuilds even when no source has a new release.'
+        QueryLanguage: JSONata
+        StartAt: Ingest
+        States:
+          Ingest:
+            Type: Map
+            Items: [gdc_clinical, gdc_biospecimen, gdc_files, pdc, idc]
+            ItemSelector:
+              source: "{% $states.context.Map.Item.Value %}"
+              force: "{% $states.input.force = true %}"
+            ItemProcessor:
+              ProcessorConfig: { Mode: INLINE }
+              StartAt: Copy
+              States:
+                Copy:
+                  Type: Task
+                  Resource: arn:aws:states:::lambda:invoke
+                  Arguments: { FunctionName: "${Ingest}", Payload: "{% $states.input %}" }
+                  Output: "{% $states.result.Payload %}"
+                  Retry: [{ ErrorEquals: [States.ALL], IntervalSeconds: 60, MaxAttempts: 2, BackoffRate: 2 }]
+                  Catch: # a source that fails keeps its previous release; the run fails at the end
+                    - ErrorEquals: [States.ALL]
+                      Output: "{% {'source': $states.input.source, 'new': false, 'error': $states.errorOutput} %}"
+                      Next: Skipped
+                  End: true
+                Skipped: { Type: Pass, End: true }
+            Assign:
+              force: "{% $states.input.force = true %}"
+              ingest: "{% $states.result %}"
+            Next: Changed
+          Changed:
+            Type: Choice
+            Choices: [{ Condition: "{% $force or $count($ingest[new = true]) > 0 %}", Next: Etl }]
+            Default: Report
+          Etl:
+            Type: Task
+            Resource: arn:aws:states:::glue:startJobRun.sync
+            Arguments: { JobName: "${Etl}" }
+            Next: Crawl
+          Crawl:
+            Type: Map
+            Items: ["${CurrentCrawler}", "${HistoryCrawler}"]
+            ItemProcessor:
+              ProcessorConfig: { Mode: INLINE }
+              StartAt: StartCrawler
+              States:
+                StartCrawler:
+                  Type: Task
+                  Resource: arn:aws:states:::aws-sdk:glue:startCrawler
+                  Arguments: { Name: "{% $states.input %}" }
+                  Assign: { crawler: "{% $states.input %}" }
+                  Retry: [{ ErrorEquals: [Glue.CrawlerRunningException], IntervalSeconds: 60, MaxAttempts: 20, BackoffRate: 1 }]
+                  Next: Wait
+                Wait: { Type: Wait, Seconds: 30, Next: GetCrawler }
+                GetCrawler:
+                  Type: Task
+                  Resource: arn:aws:states:::aws-sdk:glue:getCrawler
+                  Arguments: { Name: "{% $crawler %}" }
+                  Output: "{% $states.result.Crawler %}"
+                  Next: Crawled
+                Crawled:
+                  Type: Choice
+                  Choices:
+                    - { Condition: "{% $states.input.State != 'READY' %}", Next: Wait }
+                    - { Condition: "{% $states.input.LastCrawl.Status = 'SUCCEEDED' %}", Next: CrawlSucceeded }
+                  Default: CrawlFailed
+                CrawlSucceeded: { Type: Succeed }
+                CrawlFailed: { Type: Fail, Error: CrawlFailed, Cause: "{% $string($states.input.LastCrawl) %}" }
+            Next: Spectrum
+          Spectrum: # the external schemas list the catalog's tables as they are, so creating them once is enough
+            Type: Task
+            Resource: arn:aws:states:::aws-sdk:redshiftdata:executeStatement
+            Arguments:
+              WorkgroupName: "${Workgroup}"
+              Database: dev
+              SecretArn: "${Secret}"
+              Sql: CREATE EXTERNAL SCHEMA IF NOT EXISTS lake FROM DATA CATALOG DATABASE 'minds' IAM_ROLE default
+            Next: SpectrumHistory
+          SpectrumHistory:
+            Type: Task
+            Resource: arn:aws:states:::aws-sdk:redshiftdata:executeStatement
+            Arguments:
+              WorkgroupName: "${Workgroup}"
+              Database: dev
+              SecretArn: "${Secret}"
+              Sql: CREATE EXTERNAL SCHEMA IF NOT EXISTS lake_history FROM DATA CATALOG DATABASE 'minds_history' IAM_ROLE default
+            Next: Report
+          Report:
+            Type: Choice
+            Choices: [{ Condition: "{% $count($ingest[$exists(error)]) > 0 %}", Next: IngestFailed }]
+            Default: Done
+          IngestFailed:
+            Type: Fail
+            Error: IngestFailed
+            Cause: "{% 'Kept the previous release of ' & $join($ingest[$exists(error)].source, ', ') & ': ' & $string($ingest[$exists(error)].error) %}"
+          Done: { Type: Succeed }
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: scheduler.amazonaws.com }, Action: sts:AssumeRole }]
+      Policies:
+        - PolicyName: start
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement: [{ Effect: Allow, Action: states:StartExecution, Resource: !Ref Refresh }]
+
+  Schedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: Refresh the MINDS lake
+      ScheduleExpression: rate(12 hours)
+      FlexibleTimeWindow: { Mode: FLEXIBLE, MaximumWindowInMinutes: 15 }
+      Target: { Arn: !Ref Refresh, RoleArn: !GetAtt SchedulerRole.Arn, Input: "{}" }
+
+Outputs:
+  LakeBucket:
+    Value: !Ref Lake
+  RefreshStateMachine:
+    Value: !Ref Refresh
+  AthenaWorkgroup:
+    Value: !Ref Workgroup
+  RedshiftWorkgroup:
+    Value: !Ref RedshiftWorkgroup
+  RedshiftAdminSecret:
+    Value: !Ref RedshiftSecret
+  QuickSightRoleArn:
+    Value: !GetAtt QuickSightRole.Arn

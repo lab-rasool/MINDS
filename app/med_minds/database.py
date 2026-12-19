@@ -1,4 +1,5 @@
 import os
+import time
 import pandas as pd
 from dotenv import load_dotenv
 import psycopg2
@@ -347,3 +348,61 @@ class DatabaseManager:
                             )
                 except Exception as e:
                     status.update(f"[bold red]Error during cleanup: {e}")
+
+
+class AthenaManager(DatabaseManager):
+    """Query the MINDS data lake on AWS through Amazon Athena, instead of PostgreSQL.
+
+    Set MINDS_BACKEND=athena to use it. MINDS_ATHENA_WORKGROUP (default "minds") and
+    MINDS_ATHENA_DATABASE (default "minds") pick the workgroup and Glue database; AWS credentials
+    and region come from the usual AWS settings. The lake has the PostgreSQL tables, with the same
+    columns, plus gdc_files, idc_series and the cross-source cases and files tables. It refreshes
+    itself, so update() isn't needed. Needs boto3: pip install "med-minds[aws]".
+    """
+
+    def __init__(self, workgroup=None, database=None):
+        load_dotenv(".env")
+        self.workgroup = workgroup or os.getenv("MINDS_ATHENA_WORKGROUP", "minds")
+        self.database = database or os.getenv("MINDS_ATHENA_DATABASE", "minds")
+        self._clients = None
+
+    def _aws(self):
+        if self._clients is None:
+            import boto3
+
+            self._clients = boto3.client("athena"), boto3.client("s3")
+        return self._clients
+
+    def execute(self, query, use_status=True):
+        """Run a query in Athena and return the result as a DataFrame of strings."""
+        athena, s3 = self._aws()
+        query_id = athena.start_query_execution(
+            QueryString=query,
+            WorkGroup=self.workgroup,
+            QueryExecutionContext={"Database": self.database},
+        )["QueryExecutionId"]
+        while True:
+            execution = athena.get_query_execution(QueryExecutionId=query_id)["QueryExecution"]
+            state = execution["Status"]["State"]
+            if state in ("SUCCEEDED", "FAILED", "CANCELLED"):
+                break
+            time.sleep(0.5)
+        if state != "SUCCEEDED":
+            raise RuntimeError(f"Athena query {state.lower()}: {execution['Status'].get('StateChangeReason', '')}")
+        bucket, key = execution["ResultConfiguration"]["OutputLocation"].removeprefix("s3://").split("/", 1)
+        body = s3.get_object(Bucket=bucket, Key=key)["Body"]
+        return pd.read_csv(body, dtype=str, keep_default_na=False, na_values=[""])
+
+    def get_tables(self, use_status=True):
+        return self.execute(
+            f"SELECT table_name FROM information_schema.tables WHERE table_schema = '{self.database}'"
+        )["table_name"]
+
+    def get_columns(self, table, use_status=True):
+        return self.execute(
+            "SELECT column_name FROM information_schema.columns "
+            f"WHERE table_schema = '{self.database}' AND table_name = '{table}'"
+        )["column_name"]
+
+    def update(self, temp_folder):
+        raise NotImplementedError("The AWS data lake refreshes itself every 12 hours; there's nothing to load.")

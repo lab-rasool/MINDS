@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-19
+
+### Added
+
+- **Proteomics from PDC.** `update()` loads PDC's studies, cases, diagnoses and study reports into four new tables: `pdc_studies`, `pdc_cases`, `pdc_diagnoses` and `pdc_files`. `pdc_cases.gdc_case_id` is the GDC case that PDC links each case to, and it joins `clinical.cases_case_id`. A cohort's manifest lists each patient's PDC study reports (the study-level protein and peptide tables), and `download()` fetches them into `raw/<PatientID>/Protein Assembly/<PDC file id>/`. Each report downloads once and is hard-linked into every patient in its study. `download(use_pdc=False)` skips them. If PDC is unreachable, `update()` keeps the previous PDC tables and still loads GDC's.
+- **An AWS data lake** (`deploy/aws/minds-lake.yaml`). It's an optional second stack that does what `update()` and the aggregator do, but on AWS:
+  - A Lambda function copies each GDC, PDC and IDC release into S3.
+  - A Glue ETL job builds Parquet tables, and Glue crawlers catalog them.
+  - Lake Formation governs access.
+  - Athena, Redshift Serverless (through Spectrum) and Quick Sight query the tables.
+
+  Step Functions runs the refresh every 12 hours and keeps every release. Beyond the PostgreSQL tables, the lake has `gdc_files`, `idc_series`, and cross-source `cases` and `files` tables.
+- **An Athena backend for the SDK.** With `MINDS_BACKEND=athena` and `pip install "med-minds[aws]"`, `query()`, `get_tables()`, `get_columns()` and `build_cohort()` use the data lake instead of PostgreSQL. The manifest then comes from the lake's file tables, with one query per 1,000 patients instead of a GDC API call per patient. The self-hosted PostgreSQL path is unchanged and stays the default.
+
 ## [0.3.2] - 2026-12-19
 
 ### Fixed
@@ -171,6 +185,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Updated classifiers for broader Python version compatibility
 
+[0.4.0]: https://github.com/lab-rasool/MINDS/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/lab-rasool/MINDS/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/lab-rasool/MINDS/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/lab-rasool/MINDS/compare/v0.2.1...v0.3.0
