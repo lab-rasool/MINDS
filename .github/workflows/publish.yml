@@ -1,0 +1,66 @@
+# Publishes med-minds to PyPI when a GitHub release is published.
+#
+# It uses PyPI trusted publishing, so no PyPI token is stored in GitHub. On PyPI, the project's
+# Publishing settings list this workflow as a trusted publisher: owner lab-rasool, repository
+# MINDS, workflow publish.yml, environment pypi.
+#
+# To publish an existing release again (if the upload failed), run the workflow by hand from the
+# Actions tab with the release's tag.
+
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, for example v0.3.2
+        required: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Check that the tag matches the version in pyproject.toml
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::Tag $TAG doesn't match version $version in pyproject.toml"
+            exit 1
+          fi
+      - name: Build
+        run: |
+          python -m pip install build
+          python -m build
+      - name: Test
+        run: |
+          python -m pip install -e ".[test]"
+          python -m pytest -q tests
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write  # for trusted publishing; only this job, which runs no project code, gets it
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
