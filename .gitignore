@@ -7,3 +7,6 @@ __pycache__
 main.py
 CLAUDE.md
 deploy/aws/*.params.json
+*.egg-info/
+build/
+dist/
