@@ -4,6 +4,7 @@ Tests for the DatabaseManager class.
 import os
 import pytest
 import pandas as pd
+import psycopg2
 from unittest.mock import Mock, MagicMock, patch, mock_open
 from app.med_minds.database import DatabaseManager, StatusManager, DummyStatus
 
@@ -89,8 +90,34 @@ class TestDatabaseManager:
             'DATABASE': 'test_db'
         }):
             db = DatabaseManager()
-            mock_connect.assert_called_once()
+            mock_connect.assert_not_called()  # connects on first use
             assert db.connection == mock_connection
+            assert db.connection == mock_connection
+            mock_connect.assert_called_once()
+
+    @patch('app.med_minds.database.load_dotenv')
+    def test_minds_db_variables(self, mock_load_dotenv):
+        """Test that MINDS_DB_* variables configure the connection."""
+        with patch.dict(os.environ, {
+            'MINDS_DB_HOST': 'db.example.org',
+            'MINDS_DB_PORT': '5433',
+            'MINDS_DB_USER': 'reader',
+            'MINDS_DB_PASSWORD': 'secret',
+            'MINDS_DB_NAME': 'minds',
+        }):
+            db = DatabaseManager()
+
+        assert db.config == {'host': 'db.example.org', 'port': '5433', 'user': 'reader',
+                             'password': 'secret', 'database': 'minds'}
+
+    @patch('app.med_minds.database.load_dotenv')
+    @patch('app.med_minds.database.psycopg2.connect', side_effect=psycopg2.OperationalError("no route to host"))
+    def test_connection_failure_raises(self, mock_connect, mock_load_dotenv):
+        """Test that a failed connection raises on first use instead of leaving connection as None."""
+        db = DatabaseManager()
+
+        with pytest.raises(ConnectionError):
+            db.execute("SELECT 1", use_status=False)
 
     @patch('app.med_minds.database.load_dotenv')
     @patch('app.med_minds.database.psycopg2.connect')

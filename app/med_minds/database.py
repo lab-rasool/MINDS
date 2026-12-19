@@ -96,13 +96,16 @@ class DatabaseManager:
         Updates database with data from CSV/TSV files in the specified folder
     Notes
     -----
-    - The class uses environment variables for database configuration
+    - Database settings come from .env (HOST, PORT, DB_USER, PASSWORD, DATABASE) or from MINDS_DB_* variables
+    - The connection opens on first use; libpq's PGSSLMODE and PGSSLROOTCERT apply to it
     - Requires pandas and psycopg2 packages
     - Visual progress reporting through rich library's console and progress features
     - Automatically cleans up temporary files after database updates
     """
 
     def __init__(self, dotenv_path=".env"):
+        # HOST, PORT, ... are generic names that other programs set, so only .env supplies them. MINDS_DB_HOST,
+        # MINDS_DB_PORT, MINDS_DB_USER, MINDS_DB_PASSWORD and MINDS_DB_NAME, if set, take precedence.
         os.environ.pop("HOST", None)
         os.environ.pop("PORT", None)
         os.environ.pop("DB_USER", None)
@@ -110,18 +113,27 @@ class DatabaseManager:
         os.environ.pop("DATABASE", None)
         load_dotenv(dotenv_path=dotenv_path)
         self.config = {
-            "host": os.getenv("HOST"),
-            "port": os.getenv("PORT"),
-            "user": os.getenv("DB_USER"),
-            "password": os.getenv("PASSWORD"),
-            "database": os.getenv("DATABASE"),
+            "host": os.getenv("MINDS_DB_HOST") or os.getenv("HOST"),
+            "port": os.getenv("MINDS_DB_PORT") or os.getenv("PORT"),
+            "user": os.getenv("MINDS_DB_USER") or os.getenv("DB_USER"),
+            "password": os.getenv("MINDS_DB_PASSWORD") or os.getenv("PASSWORD"),
+            "database": os.getenv("MINDS_DB_NAME") or os.getenv("DATABASE"),
         }
-        with StatusManager.status("[bold blue]Connecting to database...") as status:
-            self.connection = self.connect_to_db(self.config)
-            if self.connection:
+        self._connection = None
+
+    @property
+    def connection(self):
+        """The database connection, opened on first use so that importing med_minds needs no database."""
+        if self._connection is None:
+            with StatusManager.status("[bold blue]Connecting to database...") as status:
+                self._connection = self.connect_to_db(self.config)
+                if self._connection is None:
+                    status.update("[bold red]Database connection failed")
+                    raise ConnectionError(
+                        "Can't connect to the MINDS database: check .env or the MINDS_DB_* variables"
+                    )
                 status.update("[bold green]Database connection established")
-            else:
-                status.update("[bold red]Database connection failed")
+        return self._connection
 
     def connect_to_db(self, config):
         """Connect to PostgreSQL database."""
