@@ -1,0 +1,326 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  MINDS (github.com/lab-rasool/MINDS) in a private VPC: RDS for PostgreSQL and one EC2 instance that
+  rebuilds the database from GDC every 12 hours and is the researchers' workspace (Session Manager only).
+
+# The VPC needs private subnets with outbound HTTPS (a NAT gateway or a central egress) to GDC, PyPI and GitHub.
+# An S3 gateway endpoint makes IDC imaging downloads fast and keeps them off the NAT.
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  InstanceSubnetId:
+    Description: Private subnet for the instance
+    Type: AWS::EC2::Subnet::Id
+  DbSubnetIds:
+    Description: Private subnets in two Availability Zones for the database
+    Type: List<AWS::EC2::Subnet::Id>
+  EndpointsSecurityGroupId:
+    Description: >-
+      Security group of the VPC's interface endpoints (SSM, Secrets Manager, ...), if AWS APIs resolve to them.
+      The stack admits the instance to it. Leave empty if the instance reaches AWS APIs through the NAT.
+    Type: String
+    Default: ""
+  InstanceType:
+    Type: String
+    Default: m7g.large
+  DiskGb:
+    Description: Root volume; cohort downloads land on it
+    Type: Number
+    Default: 200
+  DbInstanceClass:
+    Type: String
+    Default: db.t4g.medium
+  MindsRef:
+    Description: Branch, tag or commit of github.com/lab-rasool/MINDS (0.3.0 or later) installed when s3://<artifacts>/wheels/ is empty
+    Type: String
+    Default: main
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+
+Conditions:
+  HasEndpointsSg: !Not [!Equals [!Ref EndpointsSecurityGroupId, ""]]
+
+Resources:
+  InstanceSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: MINDS instance
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS to AWS APIs and S3, and to GDC, PyPI and GitHub through the VPC egress
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-instance" }]
+
+  DbSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: MINDS database
+      VpcId: !Ref VpcId
+      SecurityGroupEgress: # replaces the default allow-all: the database calls nothing
+        - IpProtocol: icmp
+          FromPort: -1
+          ToPort: -1
+          CidrIp: 127.0.0.1/32
+          Description: no egress
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-db" }]
+
+  InstanceToDb:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref InstanceSg
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      DestinationSecurityGroupId: !Ref DbSg
+      Description: MINDS database
+
+  DbFromInstance:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref DbSg
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      SourceSecurityGroupId: !Ref InstanceSg
+      Description: MINDS instance
+
+  # Private DNS sends every AWS API call in the VPC to these endpoints, which admit only listed groups.
+  EndpointsFromInstance:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasEndpointsSg
+    Properties:
+      GroupId: !Ref EndpointsSecurityGroupId
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      SourceSecurityGroupId: !Ref InstanceSg
+      Description: !Sub MINDS instance (stack ${AWS::StackName})
+
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: MINDS
+      SubnetIds: !Ref DbSubnetIds
+
+  Db:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: !Ref AWS::StackName
+      Engine: postgres
+      EngineVersion: "18.3"
+      DBInstanceClass: !Ref DbInstanceClass
+      AllocatedStorage: "50"
+      MaxAllocatedStorage: 200
+      StorageType: gp3
+      StorageEncrypted: true
+      DBName: minds
+      MasterUsername: minds
+      ManageMasterUserPassword: true # Secrets Manager holds and rotates it; minds-env reads it each time
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      VPCSecurityGroups: [!Ref DbSg]
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 7
+      DeletionProtection: true
+      CopyTagsToSnapshot: true
+      AutoMinorVersionUpgrade: true
+
+  Artifacts:
+    Type: AWS::S3::Bucket
+    Properties: # new buckets block public access already (an SCP forbids changing that setting)
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      VersioningConfiguration: { Status: Enabled }
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+
+  ArtifactsPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Artifacts
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt Artifacts.Arn, !Sub "${Artifacts.Arn}/*"]
+            Condition: { Bool: { aws:SecureTransport: "false" } }
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore]
+      Policies:
+        - PolicyName: minds
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !GetAtt Db.MasterUserSecret.SecretArn
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt Artifacts.Arn
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${Artifacts.Arn}/*"
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        MetadataOptions: { HttpTokens: required, HttpEndpoint: enabled, HttpPutResponseHopLimit: 1 }
+
+  Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref InstanceSubnetId
+      SecurityGroupIds: [!Ref InstanceSg]
+      IamInstanceProfile: !Ref InstanceProfile
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: !Ref DiskGb, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: !Ref AWS::StackName }]
+      # Fn::Sub owns ${...}: the scripts below use only $VAR shell expansions.
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf install -y python3.12 python3.12-pip git
+          dnf install -y postgresql17 || dnf install -y postgresql16 || true # psql for researchers; optional
+          id minds || useradd --system --create-home --home-dir /var/lib/minds --shell /sbin/nologin minds
+          mkdir -p /opt/minds/bin
+          curl -fsSL https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o /opt/minds/rds-ca.pem
+
+          cat > /etc/minds.conf <<'EOF'
+          MINDS_DB_HOST=${Db.Endpoint.Address}
+          MINDS_DB_PORT=${Db.Endpoint.Port}
+          MINDS_DB_NAME=minds
+          MINDS_DB_SECRET=${Db.MasterUserSecret.SecretArn}
+          MINDS_REF=${MindsRef}
+          MINDS_ARTIFACTS=${Artifacts}
+          AWS_DEFAULT_REGION=${AWS::Region}
+          EOF
+
+          # libpq reads these, so psycopg2 inside MINDS verifies the RDS certificate without code changes
+          cat > /etc/profile.d/minds.sh <<'EOF'
+          export PGSSLMODE=verify-full PGSSLROOTCERT=/opt/minds/rds-ca.pem
+          export PATH=/opt/minds/venv/bin:/opt/minds/bin:$PATH
+          EOF
+
+          # MINDS reads its connection only from ./.env (DatabaseManager drops HOST, PASSWORD, ... from the
+          # environment first), so write one into the current directory from the RDS-managed secret.
+          cat > /opt/minds/bin/minds-env <<'EOF'
+          #!/usr/bin/python3
+          import json, os, subprocess
+          conf = dict(line.strip().split("=", 1) for line in open("/etc/minds.conf") if "=" in line)
+          secret = json.loads(subprocess.check_output(
+              ["aws", "secretsmanager", "get-secret-value", "--secret-id", conf["MINDS_DB_SECRET"],
+               "--region", conf["AWS_DEFAULT_REGION"], "--query", "SecretString", "--output", "text"]))
+          # python-dotenv unescapes \\ and \' in single quotes, but it still expands a dollar-brace variable even
+          # there, so a dollar-brace in the password is written as one that expands to MINDS_DOLLAR, then the brace.
+          lit = "$" "{"  # dollar-brace, split so Fn::Sub leaves it alone
+          quote = lambda v: "'" + v.replace("\\", "\\\\").replace("'", "\\'").replace(lit, lit + "MINDS_DOLLAR}{") + "'"
+          os.umask(0o077)
+          with open(".env", "w") as f:
+              f.write(f"MINDS_DOLLAR='$'\nHOST={conf['MINDS_DB_HOST']}\nPORT={conf['MINDS_DB_PORT']}\nDATABASE={conf['MINDS_DB_NAME']}\n"
+                      f"DB_USER={quote(secret['username'])}\nPASSWORD={quote(secret['password'])}\n")
+          print(f"wrote {os.getcwd()}/.env")
+          EOF
+
+          # The newest wheel under s3://<artifacts>/wheels/ if there is one, else the pinned GitHub commit.
+          cat > /opt/minds/bin/minds-install <<'EOF'
+          #!/bin/bash
+          set -euo pipefail
+          set -a; . /etc/minds.conf; set +a
+          [ -x /opt/minds/venv/bin/pip ] || python3.12 -m venv /opt/minds/venv
+          key=$(aws s3api list-objects-v2 --bucket "$MINDS_ARTIFACTS" --prefix wheels/ \
+                  --query 'Contents[].[LastModified,Key]' --output text | sort | tail -1 | cut -f2)
+          if [ -n "$key" ] && [ "$key" != None ]; then
+            tmp=$(mktemp -d); aws s3 cp "s3://$MINDS_ARTIFACTS/$key" "$tmp/"; whl="$tmp/$(basename "$key")"
+            # A rebuilt wheel usually keeps its version, which pip would skip; the second call adds new dependencies
+            /opt/minds/venv/bin/pip install --force-reinstall --no-deps "$whl"
+            /opt/minds/venv/bin/pip install "$whl"; rm -rf "$tmp"
+          else
+            /opt/minds/venv/bin/pip install --upgrade "git+https://github.com/lab-rasool/MINDS@$MINDS_REF"
+          fi
+          /opt/minds/venv/bin/pip show med-minds
+          EOF
+
+          # med-minds 0.3.0 replaces the tables on each update; earlier versions append a copy of every row.
+          cat > /opt/minds/bin/minds-update <<'EOF'
+          #!/opt/minds/venv/bin/python
+          import glob, os, shutil
+          from importlib.metadata import version
+          installed = version("med-minds")
+          assert tuple(int(x) for x in installed.split(".")[:2]) >= (0, 3), f"med-minds {installed} appends duplicate rows"
+          os.chdir("/var/lib/minds")
+          for f in glob.glob("*.tar.gz"):  # a failed run's downloads, which MINDSUpdater would reuse
+              os.remove(f)
+          shutil.rmtree("tmp", ignore_errors=True)
+          import med_minds
+          med_minds.update()
+          EOF
+          chmod 755 /opt/minds/bin/*
+
+          cat > /etc/systemd/system/minds-update.service <<'EOF'
+          [Unit]
+          Description=Rebuild the MINDS database from GDC
+          Wants=network-online.target
+          After=network-online.target
+          [Service]
+          Type=oneshot
+          User=minds
+          WorkingDirectory=/var/lib/minds
+          Environment=HOME=/var/lib/minds PGSSLMODE=verify-full PGSSLROOTCERT=/opt/minds/rds-ca.pem
+          EnvironmentFile=/etc/minds.conf
+          ExecStartPre=/opt/minds/bin/minds-env
+          ExecStart=/opt/minds/bin/minds-update
+          TimeoutStartSec=6h
+          EOF
+          cat > /etc/systemd/system/minds-update.timer <<'EOF'
+          [Unit]
+          Description=Rebuild the MINDS database every 12 hours
+          [Timer]
+          OnCalendar=*-*-* 00/12:00:00
+          RandomizedDelaySec=15m
+          Persistent=true
+          [Install]
+          WantedBy=timers.target
+          EOF
+
+          /opt/minds/bin/minds-install
+          systemctl daemon-reload
+          systemctl enable --now minds-update.timer
+          systemctl start --no-block minds-update.service
+
+Outputs:
+  InstanceId:
+    Value: !Ref Instance
+  DbEndpoint:
+    Value: !GetAtt Db.Endpoint.Address
+  DbSecretArn:
+    Value: !GetAtt Db.MasterUserSecret.SecretArn
+  ArtifactsBucket:
+    Value: !Ref Artifacts
