@@ -292,3 +292,46 @@ class TestDatabaseManager:
             assert 'col_with_dots' in result.columns
             assert 'col_with_dashes' in result.columns
             assert 'col_with_spaces' in result.columns
+
+
+class TestDatabaseUpdate:
+    """Tests for DatabaseManager.update."""
+
+    @patch('app.med_minds.database.load_dotenv')
+    @patch('app.med_minds.database.psycopg2.connect')
+    def test_update_replaces_tables(self, mock_connect, mock_load_dotenv, temp_dir):
+        """Test that each file loads into a staging table that replaces the live one at the commit."""
+        conn = mock_connect.return_value
+        cursor = conn.cursor.return_value.__enter__.return_value
+        folder = os.path.join(temp_dir, "tmp")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "clinical.tsv"), "w") as f:
+            f.write("cases.case_id\tage\nc1\t'--\nc2\t50\n")
+
+        db = DatabaseManager()
+        with patch('app.med_minds.database.psycopg2.extras.execute_values') as mock_values:
+            db.update(folder)
+
+        assert [c.args[0] for c in cursor.execute.call_args_list] == [
+            "DROP TABLE IF EXISTS clinical__new",
+            'CREATE TABLE clinical__new ("cases_case_id" TEXT, "age" TEXT)',
+            "DROP TABLE IF EXISTS clinical",
+            "ALTER TABLE clinical__new RENAME TO clinical",
+        ]
+        assert list(mock_values.call_args.args[2]) == [("c1", None), ("c2", "50")]  # '-- is NULL
+        conn.commit.assert_called_once()
+        conn.rollback.assert_not_called()
+        assert not os.path.exists(folder)  # the extracted files are cleaned up
+
+    @patch('app.med_minds.database.load_dotenv')
+    @patch('app.med_minds.database.psycopg2.connect')
+    def test_update_refuses_empty_folder(self, mock_connect, mock_load_dotenv, temp_dir):
+        """Test that an empty download never replaces the data with nothing."""
+        conn = mock_connect.return_value
+        db = DatabaseManager()
+
+        with pytest.raises(ValueError):
+            db.update(os.path.join(temp_dir, "tmp"))
+
+        conn.commit.assert_not_called()
+        conn.rollback.assert_called_once()

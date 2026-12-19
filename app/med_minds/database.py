@@ -225,26 +225,23 @@ class DatabaseManager:
         return columns["column_name"]
 
     def update(self, temp_folder):
-        cursor = self.connection.cursor(cursor_factory=psycopg2.extras.DictCursor)
+        """Replace each table with the TSV of the same name in temp_folder, in one transaction.
+
+        Each file loads into a staging table that replaces the live table just before the commit, so a rerun
+        never duplicates rows (the tables have no keys) and queries aren't blocked while the data loads.
+        Tables without a file in temp_folder are left as they are.
+        """
         if not os.path.exists(temp_folder):
             os.makedirs(temp_folder)
 
         console.print("[bold blue]Uploading new data to the database")
 
-        def sql_escape_value(value):
-            """Helper function to properly format SQL values"""
-            if pd.isna(value):
-                return "NULL"
-            else:
-                # Split the string operations to avoid backslashes in f-strings
-                value_str = str(value)
-                escaped_value = value_str.replace("'", "''")
-                return f"'{escaped_value}'"
-
         try:
-            # Get file list first for progress tracking
             files = os.listdir(temp_folder)
+            if not files:
+                raise ValueError(f"No files to load in {temp_folder}")
 
+            loaded = []
             with Progress(
                 SpinnerColumn(),
                 TextColumn("[bold blue]{task.description}"),
@@ -259,12 +256,7 @@ class DatabaseManager:
 
                 for file in files:
                     table_name = file.split(".")[0]
-                    file_task = progress.add_task(f"[cyan]Processing {file}", total=100)
-
-                    # Update progress at key steps
-                    progress.update(
-                        file_task, advance=10, description=f"[cyan]Reading {file}"
-                    )
+                    staging = f"{table_name}__new"
                     df = pd.read_csv(f"{temp_folder}/{file}", sep="\t", dtype=str)
                     df.replace("'--", np.nan, inplace=True)
 
@@ -273,76 +265,26 @@ class DatabaseManager:
                         col.replace(".", "_").replace(" ", "_").replace("-", "_")
                         for col in df.columns
                     ]
-                    progress.update(file_task, advance=20)
+                    columns = ", ".join(f'"{col}" TEXT' for col in df.columns)
+                    rows = df.astype(object).where(df.notna(), None).itertuples(index=False, name=None)
 
-                    # Get tables without using StatusManager
-                    existing_tables = self.get_tables(use_status=False).tolist()
-                    progress.update(file_task, advance=10)
-
-                    row_count = len(df)
-
-                    if table_name in existing_tables:
-                        progress.update(
-                            file_task,
-                            description=f"[cyan]Updating {table_name} ({row_count} rows)",
-                        )
-                        row_task = progress.add_task(
-                            f"[green]Inserting rows into {table_name}", total=row_count
-                        )
-
-                        with self.connection.cursor() as cursor:
-                            for index, row in df.iterrows():
-                                columns = ", ".join(row.index)
-                                values = ", ".join(
-                                    [sql_escape_value(value) for value in row]
-                                )
-                                query = f"""
-                                    INSERT INTO {table_name} ({columns}) 
-                                    VALUES ({values}) 
-                                    ON CONFLICT DO NOTHING
-                                """
-                                cursor.execute(query)
-                                progress.update(row_task, advance=1)
-                    else:
-                        progress.update(
-                            file_task,
-                            description=f"[cyan]Creating {table_name} ({row_count} rows)",
-                        )
-                        row_task = progress.add_task(
-                            f"[green]Creating and populating {table_name}",
-                            total=row_count + 1,
-                        )
-
-                        with self.connection.cursor() as cursor:
-                            columns = ", ".join(df.columns)
-                            create_table_query = f"""
-                                CREATE TABLE {table_name} ({", ".join([f'"{col}" TEXT' for col in df.columns])})
-                            """
-                            cursor.execute(create_table_query)
-                            progress.update(
-                                row_task, advance=1
-                            )  # Count schema creation as one step
-
-                            for index, row in df.iterrows():
-                                values = ", ".join(
-                                    [sql_escape_value(value) for value in row]
-                                )
-                                insert_query = f"""
-                                    INSERT INTO {table_name} ({columns}) 
-                                    VALUES ({values}) 
-                                    ON CONFLICT DO NOTHING
-                                """
-                                cursor.execute(insert_query)
-                                progress.update(row_task, advance=1)
-
-                    # Mark file as complete
                     progress.update(
-                        file_task,
-                        completed=True,
-                        description=f"[bold green]Completed {file}",
+                        overall_task, description=f"[cyan]Loading {table_name} ({len(df)} rows)"
                     )
+                    with self.connection.cursor() as cursor:
+                        cursor.execute(f"DROP TABLE IF EXISTS {staging}")
+                        cursor.execute(f"CREATE TABLE {staging} ({columns})")
+                        psycopg2.extras.execute_values(
+                            cursor, f"INSERT INTO {staging} VALUES %s", rows, page_size=1000
+                        )
+                    loaded.append(table_name)
                     progress.update(overall_task, advance=1)
 
+            # Swap the new tables in. The locks this takes on the live tables last only until the commit.
+            with self.connection.cursor() as cursor:
+                for table_name in loaded:
+                    cursor.execute(f"DROP TABLE IF EXISTS {table_name}")
+                    cursor.execute(f"ALTER TABLE {table_name}__new RENAME TO {table_name}")
             self.connection.commit()
             console.print(
                 Panel(
