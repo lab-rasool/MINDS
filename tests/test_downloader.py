@@ -4,6 +4,7 @@ Tests for the downloader classes (GDCFileDownloader, IDCFileDownloader, TCIAFile
 import json
 import os
 import pytest
+import requests
 import responses
 from unittest.mock import MagicMock, patch, mock_open
 from app.med_minds.downloader import (
@@ -73,6 +74,38 @@ class TestGDCFileDownloader:
 
         # Should have been called once (no retry without exception)
         assert len(responses.calls) == 1
+
+    @responses.activate
+    def test_download_files_retries_dropped_connection(self, temp_dir, sample_manifest_file):
+        """Test that a dropped connection is retried instead of swallowed."""
+        url = "https://api.gdc.cancer.gov/data"
+        responses.add(responses.POST, url, body=requests.exceptions.ConnectionError("Remote end closed connection"))
+        responses.add(responses.POST, url, body=b"x", status=200, headers={'Content-Disposition': 'filename=test.bam'})
+
+        downloader = GDCFileDownloader(temp_dir, MAX_WORKERS=4)
+        with patch('retry.api.time.sleep'):
+            downloader.download_files('file-uuid-1', 'case-1')
+
+        assert len(responses.calls) == 2
+        assert os.path.isfile(os.path.join(temp_dir, "test.bam"))
+
+    def test_organize_files_after_redownload(self, temp_dir):
+        """Test that organizing a re-downloaded file keeps one copy and clears the download folder."""
+        manifest = [{"PatientID": "TCGA-01", "gdc_case_id": "case-1",
+                     "Clinical Supplement": [{"id": "uuid-1", "file_name": "a.xml"}]}]
+        with open(os.path.join(temp_dir, "manifest.json"), "w") as f:
+            json.dump(manifest, f)
+
+        downloader = GDCFileDownloader(temp_dir, MAX_WORKERS=1)
+        for _ in range(2):  # the second pass is a rerun that downloads the same file again
+            os.makedirs(os.path.join(temp_dir, "uuid-1"))
+            with open(os.path.join(temp_dir, "uuid-1", "a.xml"), "w") as f:
+                f.write("x")
+            downloader.organize_files()
+
+        target = os.path.join(temp_dir, "raw", "TCGA-01", "Clinical Supplement", "uuid-1")
+        assert os.listdir(target) == ["a.xml"]
+        assert not os.path.exists(os.path.join(temp_dir, "uuid-1"))
 
     def test_download_files_for_patient(self, temp_dir, sample_manifest_file):
         """Test downloading files for a specific patient."""

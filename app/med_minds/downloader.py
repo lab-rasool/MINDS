@@ -77,6 +77,7 @@ class GDCFileDownloader:
                 data=json.dumps({"ids": [file_uuids]}),
                 headers={"Content-Type": "application/json"},
             )
+            response.raise_for_status()
             response_head_cd = response.headers.get("Content-Disposition")
 
             if response_head_cd:
@@ -93,6 +94,7 @@ class GDCFileDownloader:
             logging.error(
                 f"Failed to download files for case ID {case_id}: {e}", exc_info=True
             )
+            raise  # so @retry tries again; swallowing it left the case's files silently missing
 
     def download_files_for_patient(self, patient_data):
         gdc_case_id = patient_data["gdc_case_id"]
@@ -166,6 +168,8 @@ class GDCFileDownloader:
                     source_folder_path = os.path.join(self.DATA_DIR, file_uuid)
                     if os.path.isdir(source_folder_path):
                         for item in os.listdir(source_folder_path):
+                            if os.path.exists(os.path.join(target_dir, item)):
+                                continue  # organized by an earlier run (a re-download)
                             try:
                                 shutil.move(
                                     os.path.join(source_folder_path, item), target_dir
@@ -174,9 +178,9 @@ class GDCFileDownloader:
                                 logging.error(
                                     f"An error occurred while moving {item} to {target_dir}: {e}"
                                 )
-                        os.rmdir(
+                        shutil.rmtree(
                             source_folder_path
-                        )  # Remove the now-empty file_uuid directory
+                        )  # Remove the file_uuid directory (only duplicates are left in it)
 
     def multi_download(self):
         """
