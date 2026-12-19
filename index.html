@@ -107,11 +107,13 @@
 <!-- Make a dropdown tab -->
 
 <p>MINDS is a framework designed to integrate multimodal oncology data. It queries and integrates data from multiple sources, including clinical data, genomic data, and imaging data from the NIH NCI CRDC and IDC (Imaging Data Commons) portals.</p>
-<blockquote>
-<p>[!IMPORTANT]
-<strong>Imaging data comes from IDC:</strong> MINDS gets imaging from IDC (Imaging Data Commons) through the <a href="https://github.com/ImagingDataCommons/idc-index">idc-index</a> package, which downloads from IDC's public AWS buckets. IDC retired the v1 and v2 REST APIs that MINDS 0.2 and earlier used. TCIA (The Cancer Imaging Archive) is deprecated in MINDS because it no longer hosts controlled-access data under <a href="https://www.cancerimagingarchive.net/new-nih-policies-for-controlled-access-data/">new NIH policies</a>.</p>
-<p>[!NOTE]
-We are currently updating MINDS to include more data sources and improve the user experience. If you have any suggestions or would like to contribute, please feel free to reach out to us. Here is a list of the projects to be included in MINDS (115,974 total patients).
+<div class="admonition important">
+<p class="admonition-title">Important</p>
+<p><strong>Imaging data comes from IDC:</strong> MINDS gets imaging from IDC (Imaging Data Commons) through the <a href="https://github.com/ImagingDataCommons/idc-index">idc-index</a> package, which downloads from IDC's public AWS buckets. IDC retired the v1 and v2 REST APIs that MINDS 0.2 and earlier used. TCIA (The Cancer Imaging Archive) is deprecated in MINDS because it no longer hosts controlled-access data under <a href="https://www.cancerimagingarchive.net/new-nih-policies-for-controlled-access-data/">new NIH policies</a>.</p>
+</div>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>We are currently updating MINDS to include more data sources and improve the user experience. If you have any suggestions or would like to contribute, please feel free to reach out to us. Here is a list of the projects to be included in MINDS (115,974 total patients).
 <details>
 <summary>Projects in MINDS</summary></p>
 <table>
@@ -1624,13 +1626,13 @@ We are currently updating MINDS to include more data sources and improve the use
 </tr>
 </tbody>
 </table>
-</blockquote>
+</div>
 <h2 id="installation">Installation</h2>
 <p>Currently the cloud version of MINDS is in closed beta, but, you can still recreate the MINDS database locally. To get the local version of the MINDS database running, you will need to setup a PostgreSQL database and populate it with the MINDS schema. This can be easily done using a docker container. First, you will need to install docker. You can find the installation instructions for your operating system <a href="https://docs.docker.com/get-docker/">here</a>. Next, you will need to pull the PostgreSQL docker image and run a container with the following command.</p>
-<blockquote>
-<p>[!NOTE]
-Please replace <code>my-secret-pw</code> with your desired password and <code>port</code> with the port you want to use to access the database. The default port for PostgreSQL is 5432. The following command will not work until you replace <code>port</code> with a valid port number.</p>
-</blockquote>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Please replace <code>my-secret-pw</code> with your desired password and <code>port</code> with the port you want to use to access the database. The default port for PostgreSQL is 5432. The following command will not work until you replace <code>port</code> with a valid port number.</p>
+</div>
 <pre><code class="language-bash">docker run -d --name minds -e POSTGRES_PASSWORD=my-secret-pw -e POSTGRES_DB=minds -p port:5432 postgres
 </code></pre>
 <p>Finally, install the MINDS python package (it needs Python 3.10 or later) with the following pip command:</p>
@@ -1759,5 +1761,5 @@ gdc_cohort.download(threads=12, exclude=[&quot;Slide Image&quot;])
 
 <!--
 MkDocs version : 1.6.1
-Build Date UTC : 2026-12-19 14:00:52.666414+00:00
+Build Date UTC : 2026-12-19 14:20:37.566653+00:00
 -->
