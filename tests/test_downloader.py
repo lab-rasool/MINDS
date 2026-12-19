@@ -106,6 +106,32 @@ class TestGDCFileDownloader:
         assert os.listdir(target) == ["a.xml"]
         assert not os.path.exists(os.path.join(temp_dir, "uuid-1"))
 
+    def test_shared_file_downloaded_once_and_given_to_each_patient(self, temp_dir):
+        """Test that a file of several patients downloads once and appears in each patient's folder."""
+        maf = [{"id": "uuid-s", "file_name": "m.maf"}]
+        manifest = [{"PatientID": "TCGA-01", "gdc_case_id": "case-1", "Masked Somatic Mutation": maf},
+                    {"PatientID": "TCGA-02", "gdc_case_id": "case-2", "Masked Somatic Mutation": maf,
+                     "Clinical Supplement": [{"id": "uuid-2", "file_name": "b.xml"}]}]
+        with open(os.path.join(temp_dir, "manifest.json"), "w") as f:
+            json.dump(manifest, f)
+        downloader = GDCFileDownloader(temp_dir, MAX_WORKERS=1)
+
+        with patch.object(downloader, "download_files") as mock_download:
+            for patient in downloader.manifest:
+                downloader.download_files_for_patient(patient)
+        assert [c.args for c in mock_download.call_args_list] == [
+            (["uuid-s"], "case-1"), (["uuid-2"], "case-2")]
+
+        for _ in range(2):  # the second pass is a rerun
+            os.makedirs(os.path.join(temp_dir, "uuid-s"))
+            with open(os.path.join(temp_dir, "uuid-s", "m.maf"), "w") as f:
+                f.write("x")
+            downloader.organize_files()
+        copies = [os.path.join(temp_dir, "raw", p, "Masked Somatic Mutation", "uuid-s", "m.maf")
+                  for p in ("TCGA-01", "TCGA-02")]
+        assert all(open(c).read() == "x" for c in copies)
+        assert not os.path.exists(os.path.join(temp_dir, "uuid-s"))
+
     def test_download_files_for_patient(self, temp_dir, sample_manifest_file):
         """Test downloading files for a specific patient."""
         downloader = GDCFileDownloader(temp_dir, MAX_WORKERS=4)
