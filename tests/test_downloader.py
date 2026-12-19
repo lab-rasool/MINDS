@@ -83,8 +83,7 @@ class TestGDCFileDownloader:
         responses.add(responses.POST, url, body=b"x", status=200, headers={'Content-Disposition': 'filename=test.bam'})
 
         downloader = GDCFileDownloader(temp_dir, MAX_WORKERS=4)
-        with patch('retry.api.time.sleep'):
-            downloader.download_files('file-uuid-1', 'case-1')
+        downloader.download_files('file-uuid-1', 'case-1')
 
         assert len(responses.calls) == 2
         assert os.path.isfile(os.path.join(temp_dir, "test.bam"))

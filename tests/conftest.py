@@ -4,9 +4,16 @@ Shared fixtures and configuration for MINDS tests.
 import os
 import json
 import tempfile
+import types
 from unittest.mock import Mock, MagicMock
 import pytest
 import pandas as pd
+
+
+@pytest.fixture(autouse=True)
+def no_retry_wait(monkeypatch):
+    """Make @retry back off instantly, so failure-path tests don't sleep for minutes."""
+    monkeypatch.setattr("retry.api.time", types.SimpleNamespace(sleep=lambda seconds: None))
 
 
 @pytest.fixture
