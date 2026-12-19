@@ -106,8 +106,10 @@
 
 <!-- Make a dropdown tab -->
 
-<p>MINDS is a framework designed to integrate multimodal oncology data. It queries and integrates data from multiple sources, including clinical data, genomic data, and imaging data from the NIH NCI CRDC and TCIA portals.</p>
+<p>MINDS is a framework designed to integrate multimodal oncology data. It queries and integrates data from multiple sources, including clinical data, genomic data, and imaging data from the NIH NCI CRDC and IDC (Imaging Data Commons) portals.</p>
 <blockquote>
+<p>[!IMPORTANT]
+<strong>Imaging data comes from IDC:</strong> MINDS gets imaging from IDC (Imaging Data Commons) through the <a href="https://github.com/ImagingDataCommons/idc-index">idc-index</a> package, which downloads from IDC's public AWS buckets. IDC retired the v1 and v2 REST APIs that MINDS 0.2 and earlier used. TCIA (The Cancer Imaging Archive) is deprecated in MINDS because it no longer hosts controlled-access data under <a href="https://www.cancerimagingarchive.net/new-nih-policies-for-controlled-access-data/">new NIH policies</a>.</p>
 <p>[!NOTE]
 We are currently updating MINDS to include more data sources and improve the user experience. If you have any suggestions or would like to contribute, please feel free to reach out to us. Here is a list of the projects to be included in MINDS (115,974 total patients).
 <details>
@@ -1631,7 +1633,7 @@ Please replace <code>my-secret-pw</code> with your desired password and <code>po
 </blockquote>
 <pre><code class="language-bash">docker run -d --name minds -e POSTGRES_PASSWORD=my-secret-pw -e POSTGRES_DB=minds -p port:5432 postgres
 </code></pre>
-<p>Finally, to install the MINDS python package use the following pip command:</p>
+<p>Finally, install the MINDS python package (it needs Python 3.10 or later) with the following pip command:</p>
 <pre><code class="language-bash">pip install med-minds
 </code></pre>
 <p>After installing the package, please create a .env file in the root directory of the project with the following variables:</p>
@@ -1639,8 +1641,10 @@ Please replace <code>my-secret-pw</code> with your desired password and <code>po
 PORT=5432
 DB_USER=postgres
 PASSWORD=my-secret-pw
-DATABASE=minds   
+DATABASE=minds
 </code></pre>
+<p>MINDS reads <code>.env</code> from the directory you start Python in. Instead of <code>.env</code>, you can set <code>MINDS_DB_HOST</code>, <code>MINDS_DB_PORT</code>, <code>MINDS_DB_USER</code>, <code>MINDS_DB_PASSWORD</code> and <code>MINDS_DB_NAME</code>, which take precedence. The connection opens on first use. For TLS, set libpq's <code>PGSSLMODE</code> (for example <code>verify-full</code>) and <code>PGSSLROOTCERT</code>.</p>
+<p>To run MINDS in your own AWS account, inside a private VPC, see <a href="https://github.com/lab-rasool/MINDS/tree/main/deploy/aws">deploy/aws</a>.</p>
 <h2 id="postgresql-migration-v006">PostgreSQL Migration (v0.0.6)</h2>
 <p>Version 0.0.6 introduces a migration from MySQL to PostgreSQL as the database backend, offering:</p>
 <ul>
@@ -1653,32 +1657,33 @@ DATABASE=minds
 <h2 id="usage">Usage</h2>
 <h3 id="initial-setup-and-automated-updates">Initial setup and automated updates</h3>
 <p>If you have locally setup the MINDS database, then you will need to populate it with data. To do this, or to update the database with the latest data, you can use the following command:</p>
-<pre><code class="language-python"># Import the minds package
-import minds
+<pre><code class="language-python"># Import the med_minds package
+import med_minds
 
 # Update the database with the latest data
-minds.update()
+med_minds.update()
 </code></pre>
+<p>Each update replaces the tables with GDC's latest clinical and biospecimen exports in one transaction, so you can rerun it safely, and queries keep working while it loads.</p>
 <h3 id="querying-the-minds-database">Querying the MINDS database</h3>
 <p>The MINDS python package provides a python interface to the MINDS database. You can use this interface to query the database and return the results as a pandas dataframe.</p>
-<pre><code class="language-python">import minds
+<pre><code class="language-python">import med_minds
 
 # get a list of all the tables in the database
-tables = minds.get_tables()
+tables = med_minds.get_tables()
 
 # get a list of all the columns in a table
-columns = minds.get_columns(&quot;clinical&quot;)
+columns = med_minds.get_columns(&quot;clinical&quot;)
 
 # Query the database directly
-query = &quot;SELECT * FROM minds.clinical WHERE project_id = 'TCGA-LUAD' LIMIT 10&quot;
-df = minds.query(query)
+query = &quot;SELECT * FROM clinical WHERE project_project_id = 'TCGA-LUAD' LIMIT 10&quot;
+df = med_minds.query(query)
 </code></pre>
 <h3 id="building-the-cohort-and-downloading-the-data">Building the cohort and downloading the data</h3>
 <pre><code class="language-python"># Generate a cohort to download from query
-query_cohort = minds.build_cohort(query=query, output_dir=&quot;./data&quot;)
+query_cohort = med_minds.build_cohort(query=query, output_dir=&quot;./data&quot;)
 
 # or you can now directly supply a cohort from GDC
-gdc_cohort = minds.build_cohort(gdc_cohort=&quot;cohort_Unsaved_Cohort.2024-02-12.tsv&quot;, output_dir=&quot;./data&quot;)
+gdc_cohort = med_minds.build_cohort(gdc_cohort=&quot;cohort_Unsaved_Cohort.2024-02-12.tsv&quot;, output_dir=&quot;./data&quot;)
 
 # to get the cohort details
 gdc_cohort.stats()
@@ -1687,6 +1692,7 @@ gdc_cohort.stats()
 # you can also specify the number of threads to use and the modalities to exclude or include
 gdc_cohort.download(threads=12, exclude=[&quot;Slide Image&quot;])
 </code></pre>
+<p>GDC files go to <code>&lt;output_dir&gt;/raw/&lt;PatientID&gt;/&lt;data type&gt;/&lt;file id&gt;/</code>, and IDC imaging series to <code>&lt;output_dir&gt;/raw/&lt;PatientID&gt;/&lt;Modality&gt;/&lt;SeriesInstanceUID&gt;/</code>. GDC files that cover a whole project, such as the TCGA clinical supplements, are stored once, under the first patient that lists them.</p>
 <h2 id="please-cite-our-work">Please cite our work</h2>
 <pre><code class="language-bibtex">@Article{s24051634,
     AUTHOR = {Tripathi, Aakash and Waqas, Asim and Venkatesan, Kavya and Yilmaz, Yasin and Rasool, Ghulam},
@@ -1753,5 +1759,5 @@ gdc_cohort.download(threads=12, exclude=[&quot;Slide Image&quot;])
 
 <!--
 MkDocs version : 1.6.1
-Build Date UTC : 2025-04-01 15:58:32.842308+00:00
+Build Date UTC : 2026-12-19 14:00:52.666414+00:00
 -->

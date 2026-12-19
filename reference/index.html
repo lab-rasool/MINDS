@@ -51,6 +51,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#app.med_minds.Cohort">Cohort</a>
         <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#app.med_minds.Cohort.download">download</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="#app.med_minds.Cohort.stats">stats</a>
     </li>
         </ul>
@@ -123,7 +125,9 @@
 
 
 
-  <div class="doc doc-children">
+
+<div class="doc doc-children">
+
 
 
 
@@ -144,6 +148,7 @@
 
 
     <div class="doc doc-contents ">
+
 
 
         <p>Cohort class for managing and processing medical data.</p>
@@ -211,237 +216,155 @@
 
               <details class="quote">
                 <summary>Source code in <code>app/med_minds/__init__.py</code></summary>
-                <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"> 62</span>
-<span class="normal"> 63</span>
-<span class="normal"> 64</span>
-<span class="normal"> 65</span>
-<span class="normal"> 66</span>
-<span class="normal"> 67</span>
-<span class="normal"> 68</span>
-<span class="normal"> 69</span>
-<span class="normal"> 70</span>
-<span class="normal"> 71</span>
-<span class="normal"> 72</span>
-<span class="normal"> 73</span>
-<span class="normal"> 74</span>
-<span class="normal"> 75</span>
-<span class="normal"> 76</span>
-<span class="normal"> 77</span>
-<span class="normal"> 78</span>
-<span class="normal"> 79</span>
-<span class="normal"> 80</span>
-<span class="normal"> 81</span>
-<span class="normal"> 82</span>
-<span class="normal"> 83</span>
-<span class="normal"> 84</span>
-<span class="normal"> 85</span>
-<span class="normal"> 86</span>
-<span class="normal"> 87</span>
-<span class="normal"> 88</span>
-<span class="normal"> 89</span>
-<span class="normal"> 90</span>
-<span class="normal"> 91</span>
-<span class="normal"> 92</span>
-<span class="normal"> 93</span>
-<span class="normal"> 94</span>
-<span class="normal"> 95</span>
-<span class="normal"> 96</span>
-<span class="normal"> 97</span>
-<span class="normal"> 98</span>
-<span class="normal"> 99</span>
-<span class="normal">100</span>
-<span class="normal">101</span>
-<span class="normal">102</span>
-<span class="normal">103</span>
-<span class="normal">104</span>
-<span class="normal">105</span>
-<span class="normal">106</span>
-<span class="normal">107</span>
-<span class="normal">108</span>
-<span class="normal">109</span>
-<span class="normal">110</span>
-<span class="normal">111</span>
-<span class="normal">112</span>
-<span class="normal">113</span>
-<span class="normal">114</span>
-<span class="normal">115</span>
-<span class="normal">116</span>
-<span class="normal">117</span>
-<span class="normal">118</span>
-<span class="normal">119</span>
-<span class="normal">120</span>
-<span class="normal">121</span>
-<span class="normal">122</span>
-<span class="normal">123</span>
-<span class="normal">124</span>
-<span class="normal">125</span>
-<span class="normal">126</span>
-<span class="normal">127</span>
-<span class="normal">128</span>
-<span class="normal">129</span>
-<span class="normal">130</span>
-<span class="normal">131</span>
-<span class="normal">132</span>
-<span class="normal">133</span>
-<span class="normal">134</span>
-<span class="normal">135</span>
-<span class="normal">136</span>
-<span class="normal">137</span>
-<span class="normal">138</span>
-<span class="normal">139</span>
-<span class="normal">140</span>
-<span class="normal">141</span>
-<span class="normal">142</span>
-<span class="normal">143</span>
-<span class="normal">144</span>
-<span class="normal">145</span>
-<span class="normal">146</span>
-<span class="normal">147</span>
-<span class="normal">148</span>
-<span class="normal">149</span>
-<span class="normal">150</span>
-<span class="normal">151</span>
-<span class="normal">152</span>
-<span class="normal">153</span>
-<span class="normal">154</span>
-<span class="normal">155</span>
-<span class="normal">156</span>
-<span class="normal">157</span>
-<span class="normal">158</span>
-<span class="normal">159</span>
-<span class="normal">160</span>
-<span class="normal">161</span>
-<span class="normal">162</span>
-<span class="normal">163</span>
-<span class="normal">164</span>
-<span class="normal">165</span>
-<span class="normal">166</span>
-<span class="normal">167</span>
-<span class="normal">168</span>
-<span class="normal">169</span>
-<span class="normal">170</span>
-<span class="normal">171</span>
-<span class="normal">172</span>
-<span class="normal">173</span>
-<span class="normal">174</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">Cohort</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
-<span class="sd">    Cohort class for managing and processing medical data.</span>
+                <pre class="highlight"><code class="language-python">class Cohort:
+    """
+    Cohort class for managing and processing medical data.
 
-<span class="sd">    Attributes:</span>
-<span class="sd">        data (any): The input data for the cohort.</span>
-<span class="sd">        output_dir (str): The directory where output files will be stored.</span>
-<span class="sd">        manifest_file (str): The path to the manifest file in the output directory.</span>
-<span class="sd">    Methods:</span>
-<span class="sd">        __init__(data, output_dir):</span>
-<span class="sd">            Initializes the Cohort instance with data and output directory.</span>
-<span class="sd">        generate_manifest():</span>
-<span class="sd">            Generates a manifest file for the cohort using the Aggregator class.</span>
-<span class="sd">        download(threads=4, include=None, exclude=None):</span>
-<span class="sd">            Downloads files specified in the manifest. Raises FileNotFoundError if the manifest file is missing.</span>
-<span class="sd">        include(modalities):</span>
-<span class="sd">            Specifies the modalities to include in the download process.</span>
-<span class="sd">        stats():</span>
-<span class="sd">            Prints and returns statistics of the cohort, including file count and total size, grouped by modality.</span>
-<span class="sd">        _download_gdc_files(threads, include=None, exclude=None):</span>
-<span class="sd">            Downloads files from GDC using the GDCFileDownloader class.</span>
-<span class="sd">        _download_tcia_files(threads, include=None, exclude=None):</span>
-<span class="sd">            Downloads files from TCIA using the TCIAFileDownloader class.</span>
-<span class="sd">    &quot;&quot;&quot;</span>
+    Attributes:
+        data (any): The input data for the cohort.
+        output_dir (str): The directory where output files will be stored.
+        manifest_file (str): The path to the manifest file in the output directory.
+    Methods:
+        __init__(data, output_dir):
+            Initializes the Cohort instance with data and output directory.
+        generate_manifest():
+            Generates a manifest file for the cohort using the Aggregator class.
+        download(threads=4, include=None, exclude=None):
+            Downloads files specified in the manifest. Raises FileNotFoundError if the manifest file is missing.
+        include(modalities):
+            Specifies the modalities to include in the download process.
+        stats():
+            Prints and returns statistics of the cohort, including file count and total size, grouped by modality.
+        _download_gdc_files(threads, include=None, exclude=None):
+            Downloads files from GDC using the GDCFileDownloader class.
+        _download_tcia_files(threads, include=None, exclude=None):
+            Downloads files from TCIA using the TCIAFileDownloader class.
+    """
 
-    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">data</span><span class="p">,</span> <span class="n">output_dir</span><span class="p">):</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="n">data</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">output_dir</span> <span class="o">=</span> <span class="n">output_dir</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">manifest_file</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">output_dir</span><span class="p">,</span> <span class="s2">&quot;manifest.json&quot;</span><span class="p">)</span>
+    def __init__(self, data, output_dir):
+        self.data = data
+        self.output_dir = output_dir
+        self.manifest_file = os.path.join(output_dir, "manifest.json")
 
-        <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">output_dir</span><span class="p">):</span>
-            <span class="n">os</span><span class="o">.</span><span class="n">makedirs</span><span class="p">(</span><span class="n">output_dir</span><span class="p">)</span>
+        if not os.path.exists(output_dir):
+            os.makedirs(output_dir)
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">generate_manifest</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-        <span class="n">aggregator</span> <span class="o">=</span> <span class="n">Aggregator</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">output_dir</span><span class="p">)</span>
-        <span class="n">aggregator</span><span class="o">.</span><span class="n">generate_manifest</span><span class="p">()</span>
+    def generate_manifest(self):
+        aggregator = Aggregator(self.data, self.output_dir)
+        aggregator.generate_manifest()
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">download</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">threads</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">4</span><span class="p">,</span> <span class="n">include</span><span class="p">:</span> <span class="nb">list</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">exclude</span><span class="p">:</span> <span class="nb">list</span> <span class="o">=</span> <span class="kc">None</span><span class="p">):</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">manifest_file</span><span class="p">):</span>
-            <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span>
-                <span class="sa">f</span><span class="s2">&quot;No manifest file found in </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">output_dir</span><span class="si">}</span><span class="s2">. Please run generate_manifest first.&quot;</span>
-            <span class="p">)</span>
+    def download(
+        self, threads: int = 4, include: list = None, exclude: list = None, use_idc: bool = True
+    ):
+        """
+        Download files from data sources.
 
-        <span class="bp">self</span><span class="o">.</span><span class="n">_download_gdc_files</span><span class="p">(</span><span class="n">threads</span><span class="p">,</span> <span class="n">include</span><span class="o">=</span><span class="n">include</span><span class="p">,</span> <span class="n">exclude</span><span class="o">=</span><span class="n">exclude</span><span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_download_tcia_files</span><span class="p">(</span><span class="n">threads</span><span class="p">,</span> <span class="n">include</span><span class="o">=</span><span class="n">include</span><span class="p">,</span> <span class="n">exclude</span><span class="o">=</span><span class="n">exclude</span><span class="p">)</span>
+        Args:
+            threads (int): Number of concurrent download threads
+            include (list): List of modalities to include (if None, include all)
+            exclude (list): List of modalities to exclude
+            use_idc (bool): If True, use IDC for imaging data (default). If False, use TCIA (deprecated).
+        """
+        if not os.path.exists(self.manifest_file):
+            raise FileNotFoundError(
+                f"No manifest file found in {self.output_dir}. Please run generate_manifest first."
+            )
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">include</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">modalities</span><span class="p">):</span>
-        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Only including </span><span class="si">{</span><span class="n">modalities</span><span class="si">}</span><span class="s2"> modalities in download&quot;</span><span class="p">)</span>
+        self._download_gdc_files(threads, include=include, exclude=exclude)
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">stats</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-<span class="w">        </span><span class="sd">&quot;&quot;&quot;Prints the statistics of the cohort in terms of file count and total size</span>
+        if use_idc:
+            self._download_idc_files(threads, include=include, exclude=exclude)
+        else:
+            import warnings
 
-<span class="sd">        Returns:</span>
-<span class="sd">            dict: A dictionary containing the statistics of the cohort</span>
-<span class="sd">        &quot;&quot;&quot;</span>
-        <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">manifest_file</span><span class="p">,</span> <span class="s2">&quot;r&quot;</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
-            <span class="n">manifest</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
+            warnings.warn(
+                "TCIA download is deprecated. Using IDC is recommended. "
+                "TCIA support will be removed in a future version.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            self._download_tcia_files(threads, include=include, exclude=exclude)
 
-        <span class="n">stats_dict</span> <span class="o">=</span> <span class="p">{}</span>
-        <span class="k">for</span> <span class="n">entry</span> <span class="ow">in</span> <span class="n">manifest</span><span class="p">:</span>
-            <span class="k">for</span> <span class="n">key</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">entry</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
-                <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="nb">list</span><span class="p">):</span>
-                    <span class="n">patient_size</span> <span class="o">=</span> <span class="mi">0</span>
-                    <span class="k">for</span> <span class="n">file</span> <span class="ow">in</span> <span class="n">value</span><span class="p">:</span>
-                        <span class="k">try</span><span class="p">:</span>
-                            <span class="n">patient_size</span> <span class="o">+=</span> <span class="n">file</span><span class="p">[</span><span class="s2">&quot;file_size&quot;</span><span class="p">]</span>
-                        <span class="k">except</span> <span class="ne">Exception</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
-                            <span class="n">console</span><span class="o">.</span><span class="n">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Error calculating size for </span><span class="si">{</span><span class="n">file</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">e</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
-                            <span class="k">pass</span>
+    def include(self, modalities):
+        print(f"Only including {modalities} modalities in download")
 
-                    <span class="k">if</span> <span class="n">key</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">stats_dict</span><span class="p">:</span>
-                        <span class="n">stats_dict</span><span class="p">[</span><span class="n">key</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
-                            <span class="s2">&quot;file_count&quot;</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">value</span><span class="p">),</span>
-                            <span class="s2">&quot;total_size&quot;</span><span class="p">:</span> <span class="n">patient_size</span><span class="p">,</span>
-                        <span class="p">}</span>
-                    <span class="k">else</span><span class="p">:</span>
-                        <span class="n">stats_dict</span><span class="p">[</span><span class="n">key</span><span class="p">][</span><span class="s2">&quot;file_count&quot;</span><span class="p">]</span> <span class="o">+=</span> <span class="nb">len</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
-                        <span class="n">stats_dict</span><span class="p">[</span><span class="n">key</span><span class="p">][</span><span class="s2">&quot;total_size&quot;</span><span class="p">]</span> <span class="o">+=</span> <span class="n">patient_size</span>
+    def stats(self):
+        """Prints the statistics of the cohort in terms of file count and total size
 
-        <span class="c1"># Sort the dictionary by total size in descending order</span>
-        <span class="n">sorted_stats</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span>
-            <span class="n">stats_dict</span><span class="o">.</span><span class="n">items</span><span class="p">(),</span> <span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">x</span><span class="p">[</span><span class="mi">1</span><span class="p">][</span><span class="s2">&quot;total_size&quot;</span><span class="p">],</span> <span class="n">reverse</span><span class="o">=</span><span class="kc">True</span>
-        <span class="p">)</span>
+        Returns:
+            dict: A dictionary containing the statistics of the cohort
+        """
+        with open(self.manifest_file, "r") as f:
+            manifest = json.load(f)
 
-        <span class="n">table</span> <span class="o">=</span> <span class="n">Table</span><span class="p">(</span><span class="n">show_header</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">header_style</span><span class="o">=</span><span class="s2">&quot;bold green&quot;</span><span class="p">)</span>
-        <span class="n">table</span><span class="o">.</span><span class="n">add_column</span><span class="p">(</span><span class="s2">&quot;Modality&quot;</span><span class="p">)</span>
-        <span class="n">table</span><span class="o">.</span><span class="n">add_column</span><span class="p">(</span><span class="s2">&quot;File Count&quot;</span><span class="p">)</span>
-        <span class="n">table</span><span class="o">.</span><span class="n">add_column</span><span class="p">(</span><span class="s2">&quot;Total Size&quot;</span><span class="p">)</span>
+        stats_dict = {}
+        for entry in manifest:
+            for key, value in entry.items():
+                if isinstance(value, list):
+                    patient_size = 0
+                    for file in value:
+                        patient_size += file.get("file_size", 0)
 
-        <span class="k">for</span> <span class="n">key</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">sorted_stats</span><span class="p">:</span>
-            <span class="n">size</span> <span class="o">=</span> <span class="n">value</span><span class="p">[</span><span class="s2">&quot;total_size&quot;</span><span class="p">]</span>
-            <span class="k">if</span> <span class="n">size</span> <span class="o">&gt;</span> <span class="mi">1024</span> <span class="o">*</span> <span class="mi">1024</span> <span class="o">*</span> <span class="mi">1024</span><span class="p">:</span>
-                <span class="n">size</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">size</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="p">(</span><span class="mi">1024</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">1024</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">1024</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> GB&quot;</span>
-            <span class="k">elif</span> <span class="n">size</span> <span class="o">&gt;</span> <span class="mi">1024</span> <span class="o">*</span> <span class="mi">1024</span><span class="p">:</span>
-                <span class="n">size</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">size</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="p">(</span><span class="mi">1024</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">1024</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> MB&quot;</span>
-            <span class="k">else</span><span class="p">:</span>
-                <span class="n">size</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">size</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">1024</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> KB&quot;</span>
-            <span class="n">table</span><span class="o">.</span><span class="n">add_row</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="nb">str</span><span class="p">(</span><span class="n">value</span><span class="p">[</span><span class="s2">&quot;file_count&quot;</span><span class="p">]),</span> <span class="n">size</span><span class="p">)</span>
+                    if key not in stats_dict:
+                        stats_dict[key] = {
+                            "file_count": len(value),
+                            "total_size": patient_size,
+                        }
+                    else:
+                        stats_dict[key]["file_count"] += len(value)
+                        stats_dict[key]["total_size"] += patient_size
 
-        <span class="n">console</span><span class="o">.</span><span class="n">print</span><span class="p">(</span><span class="n">table</span><span class="p">)</span>
-        <span class="k">return</span> <span class="nb">dict</span><span class="p">(</span><span class="n">sorted_stats</span><span class="p">)</span>
+        # Sort the dictionary by total size in descending order
+        sorted_stats = sorted(
+            stats_dict.items(), key=lambda x: x[1]["total_size"], reverse=True
+        )
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">_download_gdc_files</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">threads</span><span class="p">,</span> <span class="n">include</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">exclude</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
-        <span class="n">gdc_downloader</span> <span class="o">=</span> <span class="n">GDCFileDownloader</span><span class="p">(</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">output_dir</span><span class="p">,</span> <span class="n">MAX_WORKERS</span><span class="o">=</span><span class="n">threads</span><span class="p">,</span> <span class="n">include</span><span class="o">=</span><span class="n">include</span><span class="p">,</span> <span class="n">exclude</span><span class="o">=</span><span class="n">exclude</span>
-        <span class="p">)</span>
-        <span class="n">gdc_downloader</span><span class="o">.</span><span class="n">process_cases</span><span class="p">()</span>
+        table = Table(show_header=True, header_style="bold green")
+        table.add_column("Modality")
+        table.add_column("File Count")
+        table.add_column("Total Size")
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">_download_tcia_files</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">threads</span><span class="p">,</span> <span class="n">include</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">exclude</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
-        <span class="n">tcia_downloader</span> <span class="o">=</span> <span class="n">TCIAFileDownloader</span><span class="p">(</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">output_dir</span><span class="p">,</span> <span class="n">MAX_WORKERS</span><span class="o">=</span><span class="n">threads</span><span class="p">,</span> <span class="n">include</span><span class="o">=</span><span class="n">include</span><span class="p">,</span> <span class="n">exclude</span><span class="o">=</span><span class="n">exclude</span>
-        <span class="p">)</span>
-        <span class="n">tcia_downloader</span><span class="o">.</span><span class="n">process_cases</span><span class="p">()</span>
-</code></pre></div></td></tr></table></div>
+        for key, value in sorted_stats:
+            size = value["total_size"]
+            if size &gt; 1024 * 1024 * 1024:
+                size = f"{size / (1024 * 1024 * 1024):.2f} GB"
+            elif size &gt; 1024 * 1024:
+                size = f"{size / (1024 * 1024):.2f} MB"
+            else:
+                size = f"{size / 1024:.2f} KB"
+            table.add_row(key, str(value["file_count"]), size)
+
+        console.print(table)
+        return dict(sorted_stats)
+
+    def _download_gdc_files(self, threads, include=None, exclude=None):
+        gdc_downloader = GDCFileDownloader(
+            self.output_dir, MAX_WORKERS=threads, include=include, exclude=exclude
+        )
+        gdc_downloader.process_cases()
+
+    def _download_idc_files(self, threads, include=None, exclude=None):
+        """Download imaging files from IDC (Imaging Data Commons)."""
+        idc_downloader = IDCFileDownloader(
+            self.output_dir, MAX_WORKERS=threads, include=include, exclude=exclude
+        )
+        idc_downloader.process_cases(self.data.values.tolist())
+
+    def _download_tcia_files(self, threads, include=None, exclude=None):
+        """
+        DEPRECATED: Download imaging files from TCIA.
+        Use _download_idc_files() instead.
+        """
+        tcia_downloader = TCIAFileDownloader(
+            self.output_dir, MAX_WORKERS=threads, include=include, exclude=exclude
+        )
+        tcia_downloader.process_cases()</code></pre>
               </details>
 
 
 
-  <div class="doc doc-children">
+<div class="doc doc-children">
+
 
 
 
@@ -454,8 +377,116 @@
 <div class="doc doc-object doc-function">
 
 
+<h3 id="app.med_minds.Cohort.download" class="doc doc-heading">
+            <code class="highlight language-python">download(threads=4, include=None, exclude=None, use_idc=True)</code>
+
+</h3>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Download files from data sources.</p>
+
+
+<table class="field-list">
+  <colgroup>
+    <col class="field-name" />
+    <col class="field-body" />
+  </colgroup>
+  <tbody valign="top">
+    <tr class="field">
+      <th class="field-name">Parameters:</th>
+      <td class="field-body">
+        <ul class="first simple">
+            <li>
+              <b><code>threads</code></b>
+                  (<code><span title="int">int</span></code>, default:
+                      <code>4</code>
+)
+              –
+              <div class="doc-md-description">
+                <p>Number of concurrent download threads</p>
+              </div>
+            </li>
+            <li>
+              <b><code>include</code></b>
+                  (<code><span title="list">list</span></code>, default:
+                      <code>None</code>
+)
+              –
+              <div class="doc-md-description">
+                <p>List of modalities to include (if None, include all)</p>
+              </div>
+            </li>
+            <li>
+              <b><code>exclude</code></b>
+                  (<code><span title="list">list</span></code>, default:
+                      <code>None</code>
+)
+              –
+              <div class="doc-md-description">
+                <p>List of modalities to exclude</p>
+              </div>
+            </li>
+            <li>
+              <b><code>use_idc</code></b>
+                  (<code><span title="bool">bool</span></code>, default:
+                      <code>True</code>
+)
+              –
+              <div class="doc-md-description">
+                <p>If True, use IDC for imaging data (default). If False, use TCIA (deprecated).</p>
+              </div>
+            </li>
+        </ul>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+            <details class="mkdocstrings-source">
+              <summary>Source code in <code>app/med_minds/__init__.py</code></summary>
+              <pre class="highlight"><code class="language-python">def download(
+    self, threads: int = 4, include: list = None, exclude: list = None, use_idc: bool = True
+):
+    """
+    Download files from data sources.
+
+    Args:
+        threads (int): Number of concurrent download threads
+        include (list): List of modalities to include (if None, include all)
+        exclude (list): List of modalities to exclude
+        use_idc (bool): If True, use IDC for imaging data (default). If False, use TCIA (deprecated).
+    """
+    if not os.path.exists(self.manifest_file):
+        raise FileNotFoundError(
+            f"No manifest file found in {self.output_dir}. Please run generate_manifest first."
+        )
+
+    self._download_gdc_files(threads, include=include, exclude=exclude)
+
+    if use_idc:
+        self._download_idc_files(threads, include=include, exclude=exclude)
+    else:
+        import warnings
+
+        warnings.warn(
+            "TCIA download is deprecated. Using IDC is recommended. "
+            "TCIA support will be removed in a future version.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        self._download_tcia_files(threads, include=include, exclude=exclude)</code></pre>
+            </details>
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
 <h3 id="app.med_minds.Cohort.stats" class="doc doc-heading">
-            <code class="highlight language-python"><span class="n">stats</span><span class="p">()</span></code>
+            <code class="highlight language-python">stats()</code>
 
 </h3>
 
@@ -487,112 +518,56 @@
   </tbody>
 </table>
 
-            <details class="quote">
+            <details class="mkdocstrings-source">
               <summary>Source code in <code>app/med_minds/__init__.py</code></summary>
-              <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">111</span>
-<span class="normal">112</span>
-<span class="normal">113</span>
-<span class="normal">114</span>
-<span class="normal">115</span>
-<span class="normal">116</span>
-<span class="normal">117</span>
-<span class="normal">118</span>
-<span class="normal">119</span>
-<span class="normal">120</span>
-<span class="normal">121</span>
-<span class="normal">122</span>
-<span class="normal">123</span>
-<span class="normal">124</span>
-<span class="normal">125</span>
-<span class="normal">126</span>
-<span class="normal">127</span>
-<span class="normal">128</span>
-<span class="normal">129</span>
-<span class="normal">130</span>
-<span class="normal">131</span>
-<span class="normal">132</span>
-<span class="normal">133</span>
-<span class="normal">134</span>
-<span class="normal">135</span>
-<span class="normal">136</span>
-<span class="normal">137</span>
-<span class="normal">138</span>
-<span class="normal">139</span>
-<span class="normal">140</span>
-<span class="normal">141</span>
-<span class="normal">142</span>
-<span class="normal">143</span>
-<span class="normal">144</span>
-<span class="normal">145</span>
-<span class="normal">146</span>
-<span class="normal">147</span>
-<span class="normal">148</span>
-<span class="normal">149</span>
-<span class="normal">150</span>
-<span class="normal">151</span>
-<span class="normal">152</span>
-<span class="normal">153</span>
-<span class="normal">154</span>
-<span class="normal">155</span>
-<span class="normal">156</span>
-<span class="normal">157</span>
-<span class="normal">158</span>
-<span class="normal">159</span>
-<span class="normal">160</span>
-<span class="normal">161</span>
-<span class="normal">162</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">stats</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-<span class="w">    </span><span class="sd">&quot;&quot;&quot;Prints the statistics of the cohort in terms of file count and total size</span>
+              <pre class="highlight"><code class="language-python">def stats(self):
+    """Prints the statistics of the cohort in terms of file count and total size
 
-<span class="sd">    Returns:</span>
-<span class="sd">        dict: A dictionary containing the statistics of the cohort</span>
-<span class="sd">    &quot;&quot;&quot;</span>
-    <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">manifest_file</span><span class="p">,</span> <span class="s2">&quot;r&quot;</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
-        <span class="n">manifest</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
+    Returns:
+        dict: A dictionary containing the statistics of the cohort
+    """
+    with open(self.manifest_file, "r") as f:
+        manifest = json.load(f)
 
-    <span class="n">stats_dict</span> <span class="o">=</span> <span class="p">{}</span>
-    <span class="k">for</span> <span class="n">entry</span> <span class="ow">in</span> <span class="n">manifest</span><span class="p">:</span>
-        <span class="k">for</span> <span class="n">key</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">entry</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
-            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="nb">list</span><span class="p">):</span>
-                <span class="n">patient_size</span> <span class="o">=</span> <span class="mi">0</span>
-                <span class="k">for</span> <span class="n">file</span> <span class="ow">in</span> <span class="n">value</span><span class="p">:</span>
-                    <span class="k">try</span><span class="p">:</span>
-                        <span class="n">patient_size</span> <span class="o">+=</span> <span class="n">file</span><span class="p">[</span><span class="s2">&quot;file_size&quot;</span><span class="p">]</span>
-                    <span class="k">except</span> <span class="ne">Exception</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
-                        <span class="n">console</span><span class="o">.</span><span class="n">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Error calculating size for </span><span class="si">{</span><span class="n">file</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">e</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
-                        <span class="k">pass</span>
+    stats_dict = {}
+    for entry in manifest:
+        for key, value in entry.items():
+            if isinstance(value, list):
+                patient_size = 0
+                for file in value:
+                    patient_size += file.get("file_size", 0)
 
-                <span class="k">if</span> <span class="n">key</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">stats_dict</span><span class="p">:</span>
-                    <span class="n">stats_dict</span><span class="p">[</span><span class="n">key</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
-                        <span class="s2">&quot;file_count&quot;</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">value</span><span class="p">),</span>
-                        <span class="s2">&quot;total_size&quot;</span><span class="p">:</span> <span class="n">patient_size</span><span class="p">,</span>
-                    <span class="p">}</span>
-                <span class="k">else</span><span class="p">:</span>
-                    <span class="n">stats_dict</span><span class="p">[</span><span class="n">key</span><span class="p">][</span><span class="s2">&quot;file_count&quot;</span><span class="p">]</span> <span class="o">+=</span> <span class="nb">len</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
-                    <span class="n">stats_dict</span><span class="p">[</span><span class="n">key</span><span class="p">][</span><span class="s2">&quot;total_size&quot;</span><span class="p">]</span> <span class="o">+=</span> <span class="n">patient_size</span>
+                if key not in stats_dict:
+                    stats_dict[key] = {
+                        "file_count": len(value),
+                        "total_size": patient_size,
+                    }
+                else:
+                    stats_dict[key]["file_count"] += len(value)
+                    stats_dict[key]["total_size"] += patient_size
 
-    <span class="c1"># Sort the dictionary by total size in descending order</span>
-    <span class="n">sorted_stats</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span>
-        <span class="n">stats_dict</span><span class="o">.</span><span class="n">items</span><span class="p">(),</span> <span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">x</span><span class="p">[</span><span class="mi">1</span><span class="p">][</span><span class="s2">&quot;total_size&quot;</span><span class="p">],</span> <span class="n">reverse</span><span class="o">=</span><span class="kc">True</span>
-    <span class="p">)</span>
+    # Sort the dictionary by total size in descending order
+    sorted_stats = sorted(
+        stats_dict.items(), key=lambda x: x[1]["total_size"], reverse=True
+    )
 
-    <span class="n">table</span> <span class="o">=</span> <span class="n">Table</span><span class="p">(</span><span class="n">show_header</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">header_style</span><span class="o">=</span><span class="s2">&quot;bold green&quot;</span><span class="p">)</span>
-    <span class="n">table</span><span class="o">.</span><span class="n">add_column</span><span class="p">(</span><span class="s2">&quot;Modality&quot;</span><span class="p">)</span>
-    <span class="n">table</span><span class="o">.</span><span class="n">add_column</span><span class="p">(</span><span class="s2">&quot;File Count&quot;</span><span class="p">)</span>
-    <span class="n">table</span><span class="o">.</span><span class="n">add_column</span><span class="p">(</span><span class="s2">&quot;Total Size&quot;</span><span class="p">)</span>
+    table = Table(show_header=True, header_style="bold green")
+    table.add_column("Modality")
+    table.add_column("File Count")
+    table.add_column("Total Size")
 
-    <span class="k">for</span> <span class="n">key</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">sorted_stats</span><span class="p">:</span>
-        <span class="n">size</span> <span class="o">=</span> <span class="n">value</span><span class="p">[</span><span class="s2">&quot;total_size&quot;</span><span class="p">]</span>
-        <span class="k">if</span> <span class="n">size</span> <span class="o">&gt;</span> <span class="mi">1024</span> <span class="o">*</span> <span class="mi">1024</span> <span class="o">*</span> <span class="mi">1024</span><span class="p">:</span>
-            <span class="n">size</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">size</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="p">(</span><span class="mi">1024</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">1024</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">1024</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> GB&quot;</span>
-        <span class="k">elif</span> <span class="n">size</span> <span class="o">&gt;</span> <span class="mi">1024</span> <span class="o">*</span> <span class="mi">1024</span><span class="p">:</span>
-            <span class="n">size</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">size</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="p">(</span><span class="mi">1024</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">1024</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> MB&quot;</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="n">size</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">size</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">1024</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> KB&quot;</span>
-        <span class="n">table</span><span class="o">.</span><span class="n">add_row</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="nb">str</span><span class="p">(</span><span class="n">value</span><span class="p">[</span><span class="s2">&quot;file_count&quot;</span><span class="p">]),</span> <span class="n">size</span><span class="p">)</span>
+    for key, value in sorted_stats:
+        size = value["total_size"]
+        if size &gt; 1024 * 1024 * 1024:
+            size = f"{size / (1024 * 1024 * 1024):.2f} GB"
+        elif size &gt; 1024 * 1024:
+            size = f"{size / (1024 * 1024):.2f} MB"
+        else:
+            size = f"{size / 1024:.2f} KB"
+        table.add_row(key, str(value["file_count"]), size)
 
-    <span class="n">console</span><span class="o">.</span><span class="n">print</span><span class="p">(</span><span class="n">table</span><span class="p">)</span>
-    <span class="k">return</span> <span class="nb">dict</span><span class="p">(</span><span class="n">sorted_stats</span><span class="p">)</span>
-</code></pre></div></td></tr></table></div>
+    console.print(table)
+    return dict(sorted_stats)</code></pre>
             </details>
     </div>
 
@@ -604,6 +579,7 @@
 
     </div>
 
+
 </div>
 
 
@@ -611,7 +587,7 @@
 
 
 <h2 id="app.med_minds.build_cohort" class="doc doc-heading">
-            <code class="highlight language-python"><span class="n">build_cohort</span><span class="p">(</span><span class="n">output_dir</span><span class="p">,</span> <span class="n">query</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">gdc_cohort</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">manifest</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span></code>
+            <code class="highlight language-python">build_cohort(output_dir, query=None, gdc_cohort=None, manifest=None)</code>
 
 </h2>
 
@@ -621,34 +597,21 @@
         <p>Builds a cohort based on a query or a GDC cohort file and returns a Cohort object.</p>
 
 
-            <details class="quote">
+            <details class="mkdocstrings-source">
               <summary>Source code in <code>app/med_minds/__init__.py</code></summary>
-              <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">177</span>
-<span class="normal">178</span>
-<span class="normal">179</span>
-<span class="normal">180</span>
-<span class="normal">181</span>
-<span class="normal">182</span>
-<span class="normal">183</span>
-<span class="normal">184</span>
-<span class="normal">185</span>
-<span class="normal">186</span>
-<span class="normal">187</span>
-<span class="normal">188</span>
-<span class="normal">189</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">build_cohort</span><span class="p">(</span><span class="n">output_dir</span><span class="p">,</span> <span class="n">query</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">gdc_cohort</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">manifest</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
-<span class="w">    </span><span class="sd">&quot;&quot;&quot;Builds a cohort based on a query or a GDC cohort file and returns a Cohort object.&quot;&quot;&quot;</span>
-    <span class="k">if</span> <span class="n">query</span><span class="p">:</span>
-        <span class="n">cohort_data</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">get_minds_cohort</span><span class="p">(</span><span class="n">query</span><span class="p">)</span>
-    <span class="k">elif</span> <span class="n">gdc_cohort</span><span class="p">:</span>
-        <span class="n">cohort_data</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">get_gdc_cohort</span><span class="p">(</span><span class="n">gdc_cohort</span><span class="p">)</span>
-    <span class="k">else</span><span class="p">:</span>
-        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">&quot;Either a query or a gdc_cohort file must be provided&quot;</span><span class="p">)</span>
+              <pre class="highlight"><code class="language-python">def build_cohort(output_dir, query=None, gdc_cohort=None, manifest=None):
+    """Builds a cohort based on a query or a GDC cohort file and returns a Cohort object."""
+    if query:
+        cohort_data = db.get_minds_cohort(query)
+    elif gdc_cohort:
+        cohort_data = db.get_gdc_cohort(gdc_cohort)
+    else:
+        raise ValueError("Either a query or a gdc_cohort file must be provided")
 
-    <span class="n">cohort</span> <span class="o">=</span> <span class="n">Cohort</span><span class="p">(</span><span class="n">cohort_data</span><span class="p">,</span> <span class="n">output_dir</span><span class="p">)</span>
-    <span class="k">if</span> <span class="n">manifest</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="n">cohort</span><span class="o">.</span><span class="n">generate_manifest</span><span class="p">()</span>
-    <span class="k">return</span> <span class="n">cohort</span>
-</code></pre></div></td></tr></table></div>
+    cohort = Cohort(cohort_data, output_dir)
+    if manifest is None:
+        cohort.generate_manifest()
+    return cohort</code></pre>
             </details>
     </div>
 
@@ -658,7 +621,7 @@
 
 
 <h2 id="app.med_minds.get_columns" class="doc doc-heading">
-            <code class="highlight language-python"><span class="n">get_columns</span><span class="p">(</span><span class="n">table</span><span class="p">)</span></code>
+            <code class="highlight language-python">get_columns(table)</code>
 
 </h2>
 
@@ -674,36 +637,22 @@
     A list of columns in the table</p>
 
 
-            <details class="quote">
+            <details class="mkdocstrings-source">
               <summary>Source code in <code>app/med_minds/__init__.py</code></summary>
-              <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">30</span>
-<span class="normal">31</span>
-<span class="normal">32</span>
-<span class="normal">33</span>
-<span class="normal">34</span>
-<span class="normal">35</span>
-<span class="normal">36</span>
-<span class="normal">37</span>
-<span class="normal">38</span>
-<span class="normal">39</span>
-<span class="normal">40</span>
-<span class="normal">41</span>
-<span class="normal">42</span>
-<span class="normal">43</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">get_columns</span><span class="p">(</span><span class="n">table</span><span class="p">):</span>
-<span class="w">    </span><span class="sd">&quot;&quot;&quot;Get the list of columns in a table</span>
+              <pre class="highlight"><code class="language-python">def get_columns(table):
+    """Get the list of columns in a table
 
-<span class="sd">    Parameters</span>
-<span class="sd">    ----------</span>
-<span class="sd">    table : str</span>
-<span class="sd">        The name of the table</span>
+    Parameters
+    ----------
+    table : str
+        The name of the table
 
-<span class="sd">    Returns</span>
-<span class="sd">    -------</span>
-<span class="sd">    list</span>
-<span class="sd">        A list of columns in the table</span>
-<span class="sd">    &quot;&quot;&quot;</span>
-    <span class="k">return</span> <span class="n">db</span><span class="o">.</span><span class="n">get_columns</span><span class="p">(</span><span class="n">table</span><span class="p">)</span>
-</code></pre></div></td></tr></table></div>
+    Returns
+    -------
+    list
+        A list of columns in the table
+    """
+    return db.get_columns(table)</code></pre>
             </details>
     </div>
 
@@ -713,7 +662,7 @@
 
 
 <h2 id="app.med_minds.get_tables" class="doc doc-heading">
-            <code class="highlight language-python"><span class="n">get_tables</span><span class="p">()</span></code>
+            <code class="highlight language-python">get_tables()</code>
 
 </h2>
 
@@ -726,26 +675,17 @@
     A list of tables in the database</p>
 
 
-            <details class="quote">
+            <details class="mkdocstrings-source">
               <summary>Source code in <code>app/med_minds/__init__.py</code></summary>
-              <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">19</span>
-<span class="normal">20</span>
-<span class="normal">21</span>
-<span class="normal">22</span>
-<span class="normal">23</span>
-<span class="normal">24</span>
-<span class="normal">25</span>
-<span class="normal">26</span>
-<span class="normal">27</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">get_tables</span><span class="p">():</span>
-<span class="w">    </span><span class="sd">&quot;&quot;&quot;Get the list of tables in the database</span>
+              <pre class="highlight"><code class="language-python">def get_tables():
+    """Get the list of tables in the database
 
-<span class="sd">    Returns</span>
-<span class="sd">    -------</span>
-<span class="sd">    list</span>
-<span class="sd">        A list of tables in the database</span>
-<span class="sd">    &quot;&quot;&quot;</span>
-    <span class="k">return</span> <span class="n">db</span><span class="o">.</span><span class="n">get_tables</span><span class="p">()</span>
-</code></pre></div></td></tr></table></div>
+    Returns
+    -------
+    list
+        A list of tables in the database
+    """
+    return db.get_tables()</code></pre>
             </details>
     </div>
 
@@ -755,7 +695,7 @@
 
 
 <h2 id="app.med_minds.query" class="doc doc-heading">
-            <code class="highlight language-python"><span class="n">query</span><span class="p">(</span><span class="n">query</span><span class="p">)</span></code>
+            <code class="highlight language-python">query(query)</code>
 
 </h2>
 
@@ -771,36 +711,22 @@
     The result of the query</p>
 
 
-            <details class="quote">
+            <details class="mkdocstrings-source">
               <summary>Source code in <code>app/med_minds/__init__.py</code></summary>
-              <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">46</span>
-<span class="normal">47</span>
-<span class="normal">48</span>
-<span class="normal">49</span>
-<span class="normal">50</span>
-<span class="normal">51</span>
-<span class="normal">52</span>
-<span class="normal">53</span>
-<span class="normal">54</span>
-<span class="normal">55</span>
-<span class="normal">56</span>
-<span class="normal">57</span>
-<span class="normal">58</span>
-<span class="normal">59</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">query</span><span class="p">(</span><span class="n">query</span><span class="p">):</span>
-<span class="w">    </span><span class="sd">&quot;&quot;&quot;Query the database and return the result as a pandas dataframe</span>
+              <pre class="highlight"><code class="language-python">def query(query):
+    """Query the database and return the result as a pandas dataframe
 
-<span class="sd">    Parameters</span>
-<span class="sd">    ----------</span>
-<span class="sd">    query_string : str</span>
-<span class="sd">        The query string to be executed on the database</span>
+    Parameters
+    ----------
+    query_string : str
+        The query string to be executed on the database
 
-<span class="sd">    Returns</span>
-<span class="sd">    -------</span>
-<span class="sd">    pandas.DataFrame</span>
-<span class="sd">        The result of the query</span>
-<span class="sd">    &quot;&quot;&quot;</span>
-    <span class="k">return</span> <span class="n">db</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">query</span><span class="p">)</span>
-</code></pre></div></td></tr></table></div>
+    Returns
+    -------
+    pandas.DataFrame
+        The result of the query
+    """
+    return db.execute(query)</code></pre>
             </details>
     </div>
 
