@@ -215,7 +215,7 @@ class MINDSUpdater:
             "[bold cyan]Extracting clinical data...", spinner="dots"
         ) as status:
             tar_file = tarfile.open(self.clinical_tar_file)
-            tar_file.extractall(self.temp_folder)
+            tar_file.extractall(self.temp_folder, filter="data")
             tar_file.close()
             status.update("[bold green]Clinical data extracted successfully")
 
@@ -223,7 +223,7 @@ class MINDSUpdater:
             "[bold cyan]Extracting biospecimen data...", spinner="dots"
         ) as status:
             tar_file = tarfile.open(self.biospecimen_tar_file)
-            tar_file.extractall(self.temp_folder)
+            tar_file.extractall(self.temp_folder, filter="data")
             tar_file.close()
             status.update("[bold green]Biospecimen data extracted successfully")
 

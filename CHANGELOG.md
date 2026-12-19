@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-19
+
+### Fixed
+
+- A GDC download that keeps failing no longer stops the others. Before, the first failed request ended that patient's downloads, and the only record was an error with a traceback for each attempt. Now the other data types and patients still download, and one message at the end lists what's missing. `GDCFileDownloader.process_cases()` returns the same list. Running the download again fetches only the missing files.
+- Only errors that a retry can fix are retried: dropped connections, timeouts, HTTP 429 and 5xx, up to 5 times. A 403, which GDC returns for controlled-access files, fails at once instead of after about 2 minutes of retries.
+- GDC file requests time out instead of hanging on a stalled connection.
+- The GDC clinical and biospecimen exports are extracted with `tarfile`'s `data` filter, which refuses links, device files and paths outside the folder. Python no longer warns about the missing filter during `update()`.
+
+### Added
+
+- Releases publish to PyPI. `.github/workflows/publish.yml` runs when a GitHub release is published, and uploads through PyPI trusted publishing, with no token stored in GitHub.
+
 ## [0.3.1] - 2026-12-19
 
 ### Fixed
@@ -158,6 +171,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Updated classifiers for broader Python version compatibility
 
+[0.3.2]: https://github.com/lab-rasool/MINDS/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/lab-rasool/MINDS/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/lab-rasool/MINDS/compare/v0.2.1...v0.3.0
 [0.2.0]: https://github.com/lab-rasool/MINDS/compare/v0.1.0...v0.2.0
