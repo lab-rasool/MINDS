@@ -30,6 +30,16 @@ install()
 console = Console()
 
 
+def _link(src, dst):
+    """Hard-link dst to src, or copy src where the filesystem has no hard links."""
+    if not os.path.exists(dst):
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copy2(src, dst)
+    return dst
+
+
 class GDCFileDownloader:
     def __init__(self, DATA_DIR, MAX_WORKERS, **kwargs):
         self.BASE_URL = "https://api.gdc.cancer.gov/"
@@ -39,6 +49,14 @@ class GDCFileDownloader:
         self.MANIFEST_FILE = os.path.join(DATA_DIR, "manifest.json")
         with open(self.MANIFEST_FILE, "r") as f:
             self.manifest = json.load(f)
+        # A file can belong to several patients (issue #5). The first patient listing it downloads it.
+        self.owner = {}
+        for patient in self.manifest:
+            for data_type, files in patient.items():
+                if isinstance(files, list):
+                    for file in files:
+                        if "id" in file:
+                            self.owner.setdefault(file["id"], patient)
         self.include = kwargs.get("include", [])
         self.exclude = kwargs.get("exclude", [])
         self.modalities = [
@@ -112,8 +130,13 @@ class GDCFileDownloader:
             if data_type not in self.modalities:
                 continue
 
-            file_uuids = [file["id"] for file in files if "id" in file]
-            self.download_files(file_uuids, gdc_case_id)
+            file_uuids = [
+                file["id"] for file in files
+                if "id" in file
+                and self.owner.get(file["id"], patient_data).get("gdc_case_id") == gdc_case_id
+            ]
+            if file_uuids:
+                self.download_files(file_uuids, gdc_case_id)
 
     def extract_files(self, ext, mode):
         for filename in os.listdir(self.DATA_DIR):
@@ -156,6 +179,18 @@ class GDCFileDownloader:
                         self.DATA_DIR, "raw", patient_id, data_type, file_uuid
                     )
                     os.makedirs(target_dir, exist_ok=True)
+
+                    owner = self.owner.get(file_uuid, patient)
+                    if owner is not patient:
+                        # Shared with an earlier patient, who downloaded it: link that copy in here.
+                        shared_dir = os.path.join(
+                            self.DATA_DIR, "raw", owner["PatientID"], data_type, file_uuid
+                        )
+                        if os.path.isdir(shared_dir):
+                            shutil.copytree(
+                                shared_dir, target_dir, copy_function=_link, dirs_exist_ok=True
+                            )
+                        continue
 
                     # Construct the source file path
                     source_file_path = os.path.join(self.DATA_DIR, file_name)

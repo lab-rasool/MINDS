@@ -47,3 +47,9 @@ test = [
     "pytest-mock>=3.10.0",
     "responses>=0.23.0",
 ]
+docs = [
+    "markdown-callouts",
+    "mkdocs",
+    "mkdocs-autorefs",
+    "mkdocstrings[python]",
+]
