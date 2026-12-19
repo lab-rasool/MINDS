@@ -6,8 +6,9 @@ import os
 import pytest
 import requests
 import responses
-from unittest.mock import MagicMock, patch, mock_open
+from unittest.mock import MagicMock, patch
 from app.med_minds.downloader import (
+    DownloadError,
     GDCFileDownloader,
     IDCFileDownloader,
     TCIAFileDownloader
@@ -51,16 +52,15 @@ class TestGDCFileDownloader:
         )
 
         downloader = GDCFileDownloader(temp_dir, MAX_WORKERS=4)
+        downloader.download_files('file-uuid-1', 'case-1')
 
-        with patch('builtins.open', mock_open()) as mock_file:
-            downloader.download_files('file-uuid-1', 'case-1')
-            # Verify file was written
-            assert mock_file.called
+        with open(os.path.join(temp_dir, "test.bam"), "rb") as f:
+            assert f.read() == b"test file content"
+        assert not os.path.exists(os.path.join(temp_dir, "test.bam.part"))
 
     @responses.activate
     def test_download_files_retry(self, temp_dir, sample_manifest_file):
-        """Test download with missing header (doesn't retry without exception)."""
-        # Add response without Content-Disposition header
+        """Test that a response without a file name fails without retrying."""
         responses.add(
             responses.POST,
             "https://api.gdc.cancer.gov/data",
@@ -70,10 +70,57 @@ class TestGDCFileDownloader:
         )
 
         downloader = GDCFileDownloader(temp_dir, MAX_WORKERS=4)
-        downloader.download_files('file-uuid-1', 'case-1')
-
-        # Should have been called once (no retry without exception)
+        with pytest.raises(DownloadError):
+            downloader.download_files('file-uuid-1', 'case-1')
         assert len(responses.calls) == 1
+
+    @responses.activate
+    def test_download_files_gives_up_after_five_tries(self, temp_dir, sample_manifest_file):
+        """Test that a server error is retried 5 times, then raised."""
+        responses.add(responses.POST, "https://api.gdc.cancer.gov/data", status=503)
+
+        downloader = GDCFileDownloader(temp_dir, MAX_WORKERS=4)
+        with pytest.raises(requests.exceptions.HTTPError):
+            downloader.download_files(['file-uuid-1'], 'case-1')
+        assert len(responses.calls) == 5
+
+    def test_failed_download_is_reported_and_the_rest_still_download(self, temp_dir, caplog):
+        """Test that a download that can't succeed is logged at the end without stopping the others,
+        and that a rerun asks only for it."""
+        manifest = [
+            {"PatientID": "TCGA-01", "gdc_case_id": "case-1",
+             "Aligned Reads": [{"id": "bam-1", "file_name": "a.bam"}],
+             "Clinical Supplement": [{"id": "xml-1", "file_name": "a.xml"}]},
+            {"PatientID": "TCGA-02", "gdc_case_id": "case-2",
+             "Clinical Supplement": [{"id": "xml-2", "file_name": "b.xml"}]}]
+        with open(os.path.join(temp_dir, "manifest.json"), "w") as f:
+            json.dump(manifest, f)
+        names = {"bam-1": "a.bam", "xml-1": "a.xml", "xml-2": "b.xml"}
+        requested = []
+
+        def gdc(request):
+            (ids,) = json.loads(request.body)["ids"]
+            requested.extend(ids)
+            if ids == ["bam-1"]:
+                return 403, {}, b"Forbidden"  # controlled access
+            return 200, {"Content-Disposition": f"filename={names[ids[0]]}"}, b"x"
+
+        downloader = GDCFileDownloader(temp_dir, MAX_WORKERS=2)
+        with responses.RequestsMock() as rsps:
+            rsps.add_callback(responses.POST, "https://api.gdc.cancer.gov/data", callback=gdc)
+            failed = downloader.process_cases()
+            assert failed == [{"PatientID": "TCGA-01", "data_type": "Aligned Reads",
+                               "file_ids": ["bam-1"], "error": "HTTP 403 Forbidden (controlled-access data)"}]
+            assert sorted(requested) == ["bam-1", "xml-1", "xml-2"]  # the 403 isn't retried
+            assert "Could not download 1 GDC file(s) for 1 patient(s)" in caplog.text
+            assert "TCGA-01 Aligned Reads (1 file(s)): HTTP 403 Forbidden" in caplog.text
+            for patient, uuid, name in [("TCGA-01", "xml-1", "a.xml"), ("TCGA-02", "xml-2", "b.xml")]:
+                assert os.path.isfile(
+                    os.path.join(temp_dir, "raw", patient, "Clinical Supplement", uuid, name))
+
+            requested.clear()
+            downloader.process_cases()
+            assert requested == ["bam-1"]
 
     @responses.activate
     def test_download_files_retries_dropped_connection(self, temp_dir, sample_manifest_file):

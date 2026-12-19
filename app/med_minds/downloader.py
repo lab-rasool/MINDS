@@ -30,6 +30,14 @@ install()
 console = Console()
 
 
+class DownloadError(Exception):
+    """A GDC download that retrying can't fix."""
+
+
+def _has_files(path):
+    return os.path.isdir(path) and bool(os.listdir(path))
+
+
 def _link(src, dst):
     """Hard-link dst to src, or copy src where the filesystem has no hard links."""
     if not os.path.exists(dst):
@@ -86,37 +94,43 @@ class GDCFileDownloader:
             "Transcript Fusion",
         ]
 
-    @retry(tries=5, delay=5, backoff=2, jitter=(2, 9))
-    def download_files(self, file_uuids, case_id):
-        os.makedirs(self.DATA_DIR, exist_ok=True)
-        try:
-            response = requests.post(
-                self.BASE_URL + self.DATA_ENDPOINT,
-                data=json.dumps({"ids": [file_uuids]}),
-                headers={"Content-Type": "application/json"},
-            )
-            response.raise_for_status()
-            response_head_cd = response.headers.get("Content-Disposition")
+    def _raw_dir(self, patient_id, data_type, file_uuid):
+        return os.path.join(self.DATA_DIR, "raw", patient_id, data_type, file_uuid)
 
-            if response_head_cd:
-                file_name = re.findall("filename=(.+)", response_head_cd)[0]
-                output_path = os.path.join(self.DATA_DIR, file_name)
-                with open(output_path, "wb") as output_file:
-                    output_file.write(response.content)
-                logging.info(f"Downloaded {file_name} for case ID: {case_id}")
-            else:
-                logging.warning(
-                    f"Content-Disposition header missing for case ID: {case_id}"
-                )
-        except Exception as e:
-            logging.error(
-                f"Failed to download files for case ID {case_id}: {e}", exc_info=True
-            )
-            raise  # so @retry tries again; swallowing it left the case's files silently missing
+    @retry(requests.RequestException, tries=5, delay=5, backoff=2, jitter=(2, 9), logger=None)
+    def download_files(self, file_uuids, case_id):
+        """Download files from GDC into DATA_DIR.
+
+        Dropped connections, timeouts, HTTP 429 and 5xx are retried 5 times, backing off for up to
+        about 2 minutes. Other HTTP errors raise DownloadError at once: retrying a 403, which is what
+        GDC returns for controlled-access files, can't succeed.
+        """
+        os.makedirs(self.DATA_DIR, exist_ok=True)
+        response = requests.post(
+            self.BASE_URL + self.DATA_ENDPOINT,
+            data=json.dumps({"ids": [file_uuids]}),
+            headers={"Content-Type": "application/json"},
+            timeout=(30, 300),  # a stalled connection fails, and is retried, instead of hanging
+        )
+        if 400 <= response.status_code < 500 and response.status_code != 429:
+            hint = " (controlled-access data)" if response.status_code == 403 else ""
+            raise DownloadError(f"HTTP {response.status_code} {response.reason}{hint}")
+        response.raise_for_status()
+        response_head_cd = response.headers.get("Content-Disposition")
+        if not response_head_cd:
+            raise DownloadError("GDC's response has no Content-Disposition header")
+        file_name = re.findall("filename=(.+)", response_head_cd)[0]
+        path = os.path.join(self.DATA_DIR, file_name)
+        with open(path + ".part", "wb") as output_file:  # a failed write never looks like a finished file
+            output_file.write(response.content)
+        os.replace(path + ".part", path)
+        logging.info(f"Downloaded {file_name} for case ID: {case_id}")
 
     def download_files_for_patient(self, patient_data):
-        gdc_case_id = patient_data["gdc_case_id"]
+        """Download a patient's files, one request per data type. Returns the requests that failed."""
+        gdc_case_id = patient_data.get("gdc_case_id")  # IDC-only patients have none, and no GDC files
         logging.info(f"Downloading files for PatientID: {gdc_case_id}")
+        failed = []
         for data_type, files in patient_data.items():
             if data_type in ["PatientID", "gdc_case_id"]:
                 continue
@@ -134,9 +148,22 @@ class GDCFileDownloader:
                 file["id"] for file in files
                 if "id" in file
                 and self.owner.get(file["id"], patient_data).get("gdc_case_id") == gdc_case_id
+                # organized by an earlier run, so a rerun downloads only what's missing
+                and not _has_files(self._raw_dir(patient_data["PatientID"], data_type, file["id"]))
             ]
-            if file_uuids:
+            if not file_uuids:
+                continue
+            try:
                 self.download_files(file_uuids, gdc_case_id)
+            except Exception as e:
+                # Record it and carry on: one failed request shouldn't stop the other downloads.
+                failed.append({
+                    "PatientID": patient_data["PatientID"],
+                    "data_type": data_type,
+                    "file_ids": file_uuids,
+                    "error": str(e) or type(e).__name__,
+                })
+        return failed
 
     def extract_files(self, ext, mode):
         for filename in os.listdir(self.DATA_DIR):
@@ -175,17 +202,13 @@ class GDCFileDownloader:
                     file_uuid = file["id"]
                     file_name = file["file_name"]
                     # Construct the target directory path for each file
-                    target_dir = os.path.join(
-                        self.DATA_DIR, "raw", patient_id, data_type, file_uuid
-                    )
+                    target_dir = self._raw_dir(patient_id, data_type, file_uuid)
                     os.makedirs(target_dir, exist_ok=True)
 
                     owner = self.owner.get(file_uuid, patient)
                     if owner is not patient:
                         # Shared with an earlier patient, who downloaded it: link that copy in here.
-                        shared_dir = os.path.join(
-                            self.DATA_DIR, "raw", owner["PatientID"], data_type, file_uuid
-                        )
+                        shared_dir = self._raw_dir(owner["PatientID"], data_type, file_uuid)
                         if os.path.isdir(shared_dir):
                             shutil.copytree(
                                 shared_dir, target_dir, copy_function=_link, dirs_exist_ok=True
@@ -220,20 +243,33 @@ class GDCFileDownloader:
     def multi_download(self):
         """
         Concurrently download files for all patients in the manifest using rich progress bar.
+        Returns the requests that failed, after logging them.
         """
+        failed = []
         with Progress() as progress:
             with ThreadPoolExecutor(max_workers=self.MAX_WORKERS) as executor:
                 task = progress.add_task(
                     "Downloading files from GDC", total=len(self.manifest)
                 )
-                futures = {
-                    executor.submit(
-                        self.download_files_for_patient, patient_data
-                    ): patient_data
+                futures = [
+                    executor.submit(self.download_files_for_patient, patient_data)
                     for patient_data in self.manifest
-                }
+                ]
                 for future in as_completed(futures):
+                    failed += future.result()
                     progress.update(task, advance=1)
+        if failed:
+            n_files = sum(len(f["file_ids"]) for f in failed)
+            n_patients = len({f["PatientID"] for f in failed})
+            logging.error(
+                f"Could not download {n_files} GDC file(s) for {n_patients} patient(s). Everything "
+                "else downloaded; run the download again to retry only these:\n"
+                + "\n".join(
+                    f"  {f['PatientID']} {f['data_type']} ({len(f['file_ids'])} file(s)): {f['error']}"
+                    for f in failed
+                )
+            )
+        return failed
 
     def multi_extract(self):
         """
@@ -259,14 +295,16 @@ class GDCFileDownloader:
 
     def process_cases(self):
         """
-        Process a list of case_ids by downloading, extracting, organizing, and cleaning up files.
+        Download, extract and organize the manifest's GDC files, then clean up.
 
-        :param case_ids: List of case IDs to process.
+        A download that still fails after retrying doesn't stop the others. Failures are logged
+        at the end and returned, one dict per request: PatientID, data_type, file_ids and error.
         """
-        self.multi_download()
+        failed = self.multi_download()
         self.multi_extract()
         self.organize_files()
         self.post_process_cleanup()
+        return failed
 
 
 class TCIAFileDownloader:
