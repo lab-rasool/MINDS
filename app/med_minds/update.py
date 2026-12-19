@@ -112,11 +112,21 @@ class MINDSUpdater:
         self.biospecimen_tar_file = f"biospecimen.cases_selection.{self.today}.tar.gz"
         self.temp_folder = os.getcwd() + "/tmp"
 
+    def case_count(self, filters):
+        """Number of GDC cases that match filters. The export endpoints need it as an explicit size."""
+        response = self.session.get(
+            "https://api.gdc.cancer.gov/cases", params={"filters": filters, "size": 0}, timeout=60
+        )
+        response.raise_for_status()
+        total = response.json()["data"]["pagination"]["total"]
+        if not total:  # an empty export would replace every table with an empty one
+            raise ValueError("GDC reports no cases with open files")
+        return total
+
     def build_data(self):
-        size = 100_000  # TODO: get this number from the GDC API
         filters = '{"op":"and","content":[{"op":"in","content":{"field":"files.access","value":["open"]}}]}'
         return {
-            "size": size,
+            "size": self.case_count(filters),
             "attachment": True,
             "format": "TSV",
             "filters": filters,

@@ -12,6 +12,11 @@ from app.med_minds.update import MINDSUpdater, StatusManager, DummyStatus
 class TestMINDSUpdater:
     """Tests for MINDSUpdater class."""
 
+    @pytest.fixture(autouse=True)
+    def gdc_case_count(self, monkeypatch):
+        """Answer the open-case count without calling GDC."""
+        monkeypatch.setattr(MINDSUpdater, "case_count", lambda self, filters: 49450)
+
     def test_init(self):
         """Test MINDSUpdater initialization."""
         updater = MINDSUpdater()
@@ -26,7 +31,7 @@ class TestMINDSUpdater:
         updater = MINDSUpdater()
         data = updater.build_data()
 
-        assert data['size'] == 100_000
+        assert data['size'] == 49450
         assert data['attachment'] is True
         assert data['format'] == 'TSV'
         assert 'filters' in data
@@ -235,3 +240,25 @@ class TestStatusManagerUpdate:
 
             # Reset
             StatusManager._active = False
+
+
+class TestCaseCount:
+    """Tests for MINDSUpdater.case_count."""
+
+    @responses.activate
+    def test_case_count(self):
+        """Test that the export size is GDC's count of the matching cases."""
+        responses.add(responses.GET, "https://api.gdc.cancer.gov/cases",
+                      json={"data": {"pagination": {"total": 49450}}})
+
+        assert MINDSUpdater().case_count('{"op": "and"}') == 49450
+        assert responses.calls[0].request.params == {"filters": '{"op": "and"}', "size": "0"}
+
+    @responses.activate
+    def test_case_count_zero_raises(self):
+        """Test that an empty count never produces an empty export."""
+        responses.add(responses.GET, "https://api.gdc.cancer.gov/cases",
+                      json={"data": {"pagination": {"total": 0}}})
+
+        with pytest.raises(ValueError):
+            MINDSUpdater().case_count("{}")
