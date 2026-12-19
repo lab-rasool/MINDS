@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-19
+
+### Fixed
+
+- A GDC file that belongs to several patients (one of TARGET's clinical spreadsheets, for example) is now in every patient's folder, as a hard link where the filesystem supports them. Before, only the first patient got it and the others got an empty folder ([#5](https://github.com/lab-rasool/MINDS/issues/5)). It's also downloaded once instead of once per patient.
+- `update()` no longer triggers pandas' `FutureWarning` about downcasting in `replace` ([#10](https://github.com/lab-rasool/MINDS/issues/10)). `'--` is read as missing while the file loads.
+- The note boxes on the documentation site render as boxes instead of showing a literal `[!NOTE]`.
+
+### Added
+
+- A `docs` extra with what `mkdocs build` needs: `pip install -e ".[docs]"`.
+
 ## [0.3.0] - 2026-12-19
 
 ### Changed
@@ -23,9 +35,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GDC downloads retry on errors. Before, `@retry` never ran, so a dropped connection silently left a case's files missing.
 - Rerunning a download no longer crashes on files that are already organized.
 - The GDC clinical and biospecimen exports retry for about 2.5 minutes instead of 10 seconds, which rides out the transient HTTP 500s GDC returns.
-- A GDC file that belongs to several patients (an aggregated mutation file, for example) is now in every patient's folder, as a hard link where the filesystem supports them. Before, only the first patient got it and the others got an empty folder ([#5](https://github.com/lab-rasool/MINDS/issues/5)). It's also downloaded once instead of once per patient.
-- `update()` no longer raises pandas' `FutureWarning` about downcasting in `replace` ([#10](https://github.com/lab-rasool/MINDS/issues/10)). `'--` is read as missing while the file loads.
-- The note boxes on the documentation site render as boxes instead of showing a literal `[!NOTE]`.
 
 ### Added
 
@@ -149,6 +158,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Updated classifiers for broader Python version compatibility
 
+[0.3.1]: https://github.com/lab-rasool/MINDS/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/lab-rasool/MINDS/compare/v0.2.1...v0.3.0
 [0.2.0]: https://github.com/lab-rasool/MINDS/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/lab-rasool/MINDS/compare/v0.0.8...v0.1.0
 [0.0.8]: https://github.com/lab-rasool/MINDS/compare/v0.0.7...v0.0.8
