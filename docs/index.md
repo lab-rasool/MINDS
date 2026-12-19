@@ -16,7 +16,7 @@
 MINDS is a framework designed to integrate multimodal oncology data. It queries and integrates data from multiple sources, including clinical data, genomic data, and imaging data from the NIH NCI CRDC and IDC (Imaging Data Commons) portals.
 
 > [!IMPORTANT]
-> **TCIA Migration Notice:** As of this version, MINDS has migrated from TCIA (The Cancer Imaging Archive) to IDC (Imaging Data Commons) v2 API for imaging data access. TCIA is no longer hosting controlled-access data due to [new NIH policies](https://www.cancerimagingarchive.net/new-nih-policies-for-controlled-access-data/). All imaging data is now sourced from IDC, which provides broader access to imaging collections.
+> **Imaging data comes from IDC:** MINDS gets imaging from IDC (Imaging Data Commons) through the [idc-index](https://github.com/ImagingDataCommons/idc-index) package, which downloads from IDC's public AWS buckets. IDC retired the v1 and v2 REST APIs that MINDS 0.2 and earlier used. TCIA (The Cancer Imaging Archive) is deprecated in MINDS because it no longer hosts controlled-access data under [new NIH policies](https://www.cancerimagingarchive.net/new-nih-policies-for-controlled-access-data/).
 
 > [!NOTE]
 > We are currently updating MINDS to include more data sources and improve the user experience. If you have any suggestions or would like to contribute, please feel free to reach out to us. Here is a list of the projects to be included in MINDS (115,974 total patients).
@@ -224,7 +224,7 @@ Currently the cloud version of MINDS is in closed beta, but, you can still recre
 docker run -d --name minds -e POSTGRES_PASSWORD=my-secret-pw -e POSTGRES_DB=minds -p port:5432 postgres
 ```
 
-Finally, to install the MINDS python package use the following pip command:
+Finally, install the MINDS python package (it needs Python 3.10 or later) with the following pip command:
 
 ```bash
 pip install med-minds
@@ -237,8 +237,12 @@ HOST=127.0.0.1
 PORT=5432
 DB_USER=postgres
 PASSWORD=my-secret-pw
-DATABASE=minds   
+DATABASE=minds
 ```
+
+MINDS reads `.env` from the directory you start Python in. Instead of `.env`, you can set `MINDS_DB_HOST`, `MINDS_DB_PORT`, `MINDS_DB_USER`, `MINDS_DB_PASSWORD` and `MINDS_DB_NAME`, which take precedence. The connection opens on first use. For TLS, set libpq's `PGSSLMODE` (for example `verify-full`) and `PGSSLROOTCERT`.
+
+To run MINDS in your own AWS account, inside a private VPC, see [deploy/aws](https://github.com/lab-rasool/MINDS/tree/main/deploy/aws).
 
 ## PostgreSQL Migration (v0.0.6)
 
@@ -258,39 +262,41 @@ If you're upgrading from a previous version that used MySQL, please ensure your 
 If you have locally setup the MINDS database, then you will need to populate it with data. To do this, or to update the database with the latest data, you can use the following command:
 
 ```python
-# Import the minds package
-import minds
+# Import the med_minds package
+import med_minds
 
 # Update the database with the latest data
-minds.update()
+med_minds.update()
 ```
+
+Each update replaces the tables with GDC's latest clinical and biospecimen exports in one transaction, so you can rerun it safely, and queries keep working while it loads.
 
 ### Querying the MINDS database
 
 The MINDS python package provides a python interface to the MINDS database. You can use this interface to query the database and return the results as a pandas dataframe.
 
 ```python
-import minds
+import med_minds
 
 # get a list of all the tables in the database
-tables = minds.get_tables()
+tables = med_minds.get_tables()
 
 # get a list of all the columns in a table
-columns = minds.get_columns("clinical")
+columns = med_minds.get_columns("clinical")
 
 # Query the database directly
-query = "SELECT * FROM minds.clinical WHERE project_id = 'TCGA-LUAD' LIMIT 10"
-df = minds.query(query)
+query = "SELECT * FROM clinical WHERE project_project_id = 'TCGA-LUAD' LIMIT 10"
+df = med_minds.query(query)
 ```
 
 ### Building the cohort and downloading the data
 
 ```python
 # Generate a cohort to download from query
-query_cohort = minds.build_cohort(query=query, output_dir="./data")
+query_cohort = med_minds.build_cohort(query=query, output_dir="./data")
 
 # or you can now directly supply a cohort from GDC
-gdc_cohort = minds.build_cohort(gdc_cohort="cohort_Unsaved_Cohort.2024-02-12.tsv", output_dir="./data")
+gdc_cohort = med_minds.build_cohort(gdc_cohort="cohort_Unsaved_Cohort.2024-02-12.tsv", output_dir="./data")
 
 # to get the cohort details
 gdc_cohort.stats()
@@ -299,6 +305,8 @@ gdc_cohort.stats()
 # you can also specify the number of threads to use and the modalities to exclude or include
 gdc_cohort.download(threads=12, exclude=["Slide Image"])
 ```
+
+GDC files go to `<output_dir>/raw/<PatientID>/<data type>/<file id>/`, and IDC imaging series to `<output_dir>/raw/<PatientID>/<Modality>/<SeriesInstanceUID>/`. GDC files that cover a whole project, such as the TCGA clinical supplements, are stored once, under the first patient that lists them.
 
 ## Please cite our work
 

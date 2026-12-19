@@ -21,7 +21,7 @@ requirements = [
 
 setup(
     name="med-minds",  # Changed from minds to med-minds
-    version="0.2.1",  # Fix StringArray crash in IDC aggregation
+    version="0.3.0",  # IDC through idc-index; update() replaces tables
     description="A package for downloading and processing multimodal oncology data from the MINDS database",
     package_dir={"": "app"},
     packages=find_packages(where="app"),

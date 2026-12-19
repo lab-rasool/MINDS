@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-19
+
+### Changed
+
+- **IDC imaging now comes through [idc-index](https://github.com/ImagingDataCommons/idc-index).** IDC retired its v1 and v2 REST APIs (they return HTTP 410), so 0.2.x finds and downloads no imaging.
+  - `Aggregator` looks up the whole cohort in idc-index's bundled series index, with no API calls.
+  - `IDCFileDownloader` downloads from IDC's public AWS buckets into `raw/<PatientID>/<Modality>/<SeriesInstanceUID>/`.
+  - IDC manifest entries now have `series_aws_url`, `series_size_MB`, `instanceCount`, `SeriesDescription` and `file_size`. `gcs_url` and `SOPInstanceUID` are removed.
+- **`update()` replaces each table instead of appending to it.** Before, every update added a second copy of every row, because the tables have no keys. Each file loads into a staging table that's swapped in at the commit, so queries keep working during an update. Rows are inserted in bulk.
+- The GDC export size is GDC's count of matching cases, not a fixed 100,000.
+- `DatabaseManager` connects on first use instead of at import, and raises `ConnectionError` if it can't. `MINDS_DB_HOST`, `MINDS_DB_PORT`, `MINDS_DB_USER`, `MINDS_DB_PASSWORD` and `MINDS_DB_NAME` take precedence over `.env`.
+- Requires Python 3.10 or later.
+
+### Fixed
+
+- GDC downloads retry on errors. Before, `@retry` never ran, so a dropped connection silently left a case's files missing.
+- Rerunning a download no longer crashes on files that are already organized.
+
+### Added
+
+- `deploy/aws/`: a CloudFormation stack that runs MINDS in a private VPC, with RDS for PostgreSQL and a Session Manager-only EC2 instance that rebuilds the database every 12 hours.
+
+### Removed
+
+- Unused dependencies: the Google Cloud packages and their dependencies, sqlalchemy, cryptography, tqdm, hurry.filesize and others. MINDS now depends on eight packages.
+
+### Tests
+
+- The suite no longer calls the live GDC API or waits for retry back-off, and runs in under a second.
+
 ## [0.2.0] - 2025-01-19
 
 ### Added
