@@ -132,7 +132,7 @@ class MINDSUpdater:
             "filters": filters,
         }
 
-    @retry.retry(tries=3, delay=2, backoff=2, jitter=(1, 3))
+    @retry.retry(tries=5, delay=10, backoff=2, jitter=(1, 3))  # GDC's export endpoints return transient 500s
     def download_with_progress(self, url, file_name, progress, task):
         """Download files with progress reporting"""
         full_path = os.path.join(file_name)

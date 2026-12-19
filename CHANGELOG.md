@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - GDC downloads retry on errors. Before, `@retry` never ran, so a dropped connection silently left a case's files missing.
 - Rerunning a download no longer crashes on files that are already organized.
+- The GDC clinical and biospecimen exports retry for about 2.5 minutes instead of 10 seconds, which rides out the transient HTTP 500s GDC returns.
 
 ### Added
 
