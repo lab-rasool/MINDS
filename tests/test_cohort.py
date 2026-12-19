@@ -4,7 +4,7 @@ Tests for the Cohort class.
 import json
 import os
 import pytest
-from unittest.mock import Mock, MagicMock, patch, mock_open
+from unittest.mock import ANY, Mock, MagicMock, patch, mock_open
 from app.med_minds import Cohort
 
 
@@ -39,8 +39,9 @@ class TestCohort:
 
             cohort.generate_manifest()
 
-            mock_aggregator_cls.assert_called_once_with(sample_cohort_data, temp_dir)
+            mock_aggregator_cls.assert_called_once_with(sample_cohort_data, temp_dir, db=ANY)
             mock_aggregator.generate_manifest.assert_called_once()
+            mock_aggregator.add_pdc.assert_called_once()
 
     def test_download_without_manifest_raises_error(self, sample_cohort_data, temp_dir):
         """Test that download raises error if manifest doesn't exist."""

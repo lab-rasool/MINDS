@@ -38,6 +38,22 @@ IDC_FIELDS = [
     "PatientID", "Modality", "collection_id", "StudyInstanceUID", "SeriesInstanceUID",
     "SeriesDescription", "crdc_series_uuid", "series_aws_url", "series_size_MB", "instanceCount",
 ]
+# gdc_files columns that go into a GDC manifest entry (the GDC API path has these and a few more)
+GDC_FILE_FIELDS = [
+    "file_id", "file_name", "file_size", "data_type", "data_category", "data_format",
+    "experimental_strategy", "access", "md5sum", "platform",
+]
+
+
+def _quoted(values):
+    return ",".join("'" + str(v).replace("'", "''") + "'" for v in values)
+
+
+def _chunks(values, size=1000):
+    values = list(values)
+    return [values[i:i + size] for i in range(0, len(values), size)]
+
+
 IDC_MODALITIES = [
     "MG", "MR", "CT", "SEG", "RTSTRUCT", "CR", "SR", "US", "PT", "DX", "RTDOSE",
     "RTPLAN", "PR", "REG", "RWV", "NM", "KO", "FUSION", "OT", "XA", "SC", "RF",
@@ -70,8 +86,9 @@ class Aggregator:
             Generates a manifest by aggregating data from GDC and TCIA sources, and writes it to a JSON file.
     """
 
-    def __init__(self, cohort, output_dir, max_workers=8):
+    def __init__(self, cohort, output_dir, max_workers=8, db=None):
         self.cohort = cohort
+        self.db = db  # for the PDC tables, and for the data lake's file tables
         self.case_ids = self.cohort.index.to_list()
         self.case_submitter_ids = [list(v) for v in self.cohort.values]
         self.DATA_DIR = output_dir
@@ -307,7 +324,10 @@ class Aggregator:
 
             self.format_tcia_response(all_tcia_responses)
 
-        # Step 3: Merge imaging data with GDC manifest
+        self._merge_imaging()
+
+    def _merge_imaging(self):
+        """Merge the imaging entries collected so far into the manifest file."""
         with open(self.manifest_path, "r") as f:
             existing_manifest = json.load(f)
 
@@ -321,3 +341,83 @@ class Aggregator:
 
         with open(self.manifest_path, "w") as f:
             json.dump(existing_manifest, f, indent=4)
+
+    def generate_manifest_from_lake(self):
+        """Build the manifest from the AWS data lake's gdc_files and idc_series tables.
+
+        Like generate_manifest(), it lists only open-access GDC files.
+
+        That's one query per 1,000 patients and source, instead of a GDC API call per case. The
+        manifest has the same shape as generate_manifest()'s, so the downloaders don't change.
+        """
+        manifest = {
+            case_id: {"PatientID": submitter[0], "gdc_case_id": case_id}
+            for case_id, submitter in zip(self.case_ids, self.case_submitter_ids)
+        }
+        for chunk in _chunks(self.case_ids):
+            files = self.db.execute(
+                f"SELECT case_id, {', '.join(GDC_FILE_FIELDS)} FROM gdc_files "
+                f"WHERE access = 'open' AND case_id IN ({_quoted(chunk)})",
+                use_status=False,
+            )
+            for row in files.to_dict("records"):
+                entry = manifest[row.pop("case_id")]
+                row["id"] = row.pop("file_id")
+                row["file_size"] = int(float(row["file_size"]))
+                entry.setdefault(row["data_type"], []).append({k: v for k, v in row.items() if pd.notna(v)})
+        with open(self.manifest_path, "w") as f:
+            json.dump(list(manifest.values()), f, indent=4)
+
+        names = {field.lower(): field for field in IDC_FIELDS}  # the lake's column names are lowercase
+        series = []
+        for chunk in _chunks(entry["PatientID"] for entry in manifest.values()):
+            found = self.db.execute(
+                f"SELECT {', '.join(IDC_FIELDS)} FROM idc_series WHERE PatientID IN ({_quoted(chunk)})",
+                use_status=False,
+            ).rename(columns=names)
+            found["series_size_MB"] = found["series_size_MB"].astype(float)
+            found["instanceCount"] = found["instanceCount"].astype(float).astype(int)
+            series += found.to_dict("records")
+        self.format_idc_response([series])
+        self._merge_imaging()
+
+    def pdc_files(self):
+        """The cohort's PDC study reports, from the pdc_cases and pdc_files tables: {GDC case id: [files]}.
+
+        A PDC case joins a patient on the GDC case that PDC links it to. Each report covers its whole study.
+        """
+        if self.db is None or "pdc_files" not in set(self.db.get_tables(use_status=False)):
+            return {}
+        files = {}
+        for chunk in _chunks(self.case_ids):
+            rows = self.db.execute(
+                f"""SELECT DISTINCT c.gdc_case_id, f.pdc_study_id, f.file_id, f.file_name,
+                           f.file_size, f.md5sum, f.data_category
+                    FROM pdc_cases c JOIN pdc_files f ON f.pdc_study_id = c.pdc_study_id
+                    WHERE c.gdc_case_id IN ({_quoted(chunk)})""",
+                use_status=False,
+            )
+            for r in rows.to_dict("records"):
+                files.setdefault(r["gdc_case_id"], []).append({
+                    "pdc_file_id": r["file_id"],
+                    "file_name": r["file_name"],
+                    "file_size": int(float(r["file_size"] or 0)),
+                    "md5sum": r["md5sum"],
+                    "pdc_study_id": r["pdc_study_id"],
+                    "data_category": r["data_category"],
+                    "source": "PDC",
+                })
+        return files
+
+    def add_pdc(self):
+        """Add each patient's PDC study reports to the manifest, under their data category."""
+        files = self.pdc_files()
+        if not files:
+            return
+        with open(self.manifest_path) as f:
+            manifest = json.load(f)
+        for entry in manifest:
+            for file in files.get(entry.get("gdc_case_id"), []):
+                entry.setdefault(file["data_category"], []).append(file)
+        with open(self.manifest_path, "w") as f:
+            json.dump(manifest, f, indent=4)

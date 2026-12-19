@@ -319,7 +319,32 @@ gdc_cohort.stats()
 gdc_cohort.download(threads=12, exclude=["Slide Image"])
 ```
 
-GDC files go to `<output_dir>/raw/<PatientID>/<data type>/<file id>/`, and IDC imaging series to `<output_dir>/raw/<PatientID>/<Modality>/<SeriesInstanceUID>/`. GDC files that cover a whole project, such as the TCGA clinical supplements, are stored once, under the first patient that lists them.
+GDC files go to `<output_dir>/raw/<PatientID>/<data type>/<file id>/`, IDC imaging series to `<output_dir>/raw/<PatientID>/<Modality>/<SeriesInstanceUID>/`, and PDC study reports to `<output_dir>/raw/<PatientID>/Protein Assembly/<PDC file id>/`. A file that covers several patients, such as a TCGA clinical supplement or a PDC study report, downloads once and is hard-linked into each patient's folder. `download(use_pdc=False)` skips the PDC reports.
+
+### Proteomics from PDC
+
+`update()` also loads four tables from the [Proteomic Data Commons](https://pdc.cancer.gov): `pdc_studies`, `pdc_cases` (with demographics), `pdc_diagnoses` and `pdc_files`. PDC links most CPTAC and TCGA cases to their GDC case, so `pdc_cases.gdc_case_id` joins `clinical.cases_case_id`. (Joining on submitter IDs would also match unrelated patients, because some PDC programs number their cases 1, 2, 3, and so on.)
+
+```python
+med_minds.query("""
+    SELECT c.project_project_id, COUNT(DISTINCT c.cases_case_id) AS patients
+    FROM clinical c JOIN pdc_cases p ON p.gdc_case_id = c.cases_case_id
+    GROUP BY 1 ORDER BY 2 DESC
+""")
+```
+
+A cohort's manifest lists each patient's PDC study reports (data category "Protein Assembly"): the study-level protein and peptide tables, about 0.1 GB per study. PDC's raw and processed spectra, hundreds of GB per study, aren't included.
+
+### Using the AWS data lake instead of PostgreSQL
+
+[deploy/aws](deploy/aws/README.md#data-lake) also has a data lake: GDC, PDC and IDC metadata in S3, refreshed every 12 hours by AWS Glue and queried with Amazon Athena. To use it, install the `aws` extra and set `MINDS_BACKEND`:
+
+```bash
+pip install "med-minds[aws]"
+export MINDS_BACKEND=athena   # MINDS_ATHENA_WORKGROUP and MINDS_ATHENA_DATABASE default to "minds"
+```
+
+The same functions then query Athena: `query()` takes Athena SQL, and the table and column names are the same as in PostgreSQL. `update()` isn't needed. `build_cohort()` builds the manifest from the lake's file tables, with one query per 1,000 patients instead of one GDC API call per patient.
 
 ## Please cite our work
 

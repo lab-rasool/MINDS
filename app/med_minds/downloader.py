@@ -19,6 +19,8 @@ from rich.logging import RichHandler
 from rich.progress import Progress
 from rich.traceback import install
 
+from . import pdc
+
 logging.basicConfig(
     level=logging.WARNING,
     format="%(message)s",
@@ -199,6 +201,8 @@ class GDCFileDownloader:
                     continue
 
                 for file in files:
+                    if "id" not in file:  # a PDC or IDC entry, which their own downloaders handle
+                        continue
                     file_uuid = file["id"]
                     file_name = file["file_name"]
                     # Construct the target directory path for each file
@@ -304,6 +308,80 @@ class GDCFileDownloader:
         self.multi_extract()
         self.organize_files()
         self.post_process_cleanup()
+        return failed
+
+
+class PDCFileDownloader:
+    """Download the PDC study reports listed in a cohort's manifest.
+
+    A study report covers every patient in its study, so each file downloads once, into the first
+    patient's folder, and is hard-linked into the others':
+    `<DATA_DIR>/raw/<PatientID>/<data category>/<PDC file id>/<file name>`.
+    """
+
+    def __init__(self, DATA_DIR, MAX_WORKERS=4, **kwargs):
+        self.DATA_DIR = DATA_DIR
+        self.MAX_WORKERS = MAX_WORKERS
+        self.include = kwargs.get("include") or []
+        self.exclude = kwargs.get("exclude") or []
+        with open(os.path.join(DATA_DIR, "manifest.json")) as f:
+            self.manifest = json.load(f)
+
+    def files(self):
+        """{PDC file id: (file, [folders])} for the manifest's PDC files that pass the filters."""
+        found = {}
+        for patient in self.manifest:
+            for data_type, files in patient.items():
+                if not isinstance(files, list):
+                    continue
+                if (self.include and data_type not in self.include) or data_type in self.exclude:
+                    continue
+                for file in files:
+                    if isinstance(file, dict) and file.get("source") == "PDC":
+                        folder = os.path.join(self.DATA_DIR, "raw", patient["PatientID"], data_type, file["pdc_file_id"])
+                        found.setdefault(file["pdc_file_id"], (file, []))[1].append(folder)
+        return found
+
+    @retry(requests.RequestException, tries=5, delay=5, backoff=2, jitter=(2, 9), logger=None)
+    def download_file(self, file, folder):
+        """Download one file into folder. Signed URLs expire, so each try asks PDC for a new one."""
+        url = pdc.signed_url(file["pdc_study_id"], file["file_name"])
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, file["file_name"])
+        with requests.get(url, stream=True, timeout=(30, 300)) as response:
+            response.raise_for_status()
+            with open(path + ".part", "wb") as output_file:
+                for chunk in response.iter_content(chunk_size=1 << 20):
+                    output_file.write(chunk)
+        os.replace(path + ".part", path)
+
+    def process_cases(self):
+        """Download each PDC file once and link it into every patient's folder that lists it.
+
+        A file that still fails after retrying doesn't stop the others. Failures are logged at
+        the end and returned.
+        """
+        def one(item):
+            file, folders = item
+            first = os.path.join(folders[0], file["file_name"])
+            try:
+                if not os.path.isfile(first):  # a rerun skips what an earlier run downloaded
+                    self.download_file(file, folders[0])
+                for folder in folders[1:]:
+                    os.makedirs(folder, exist_ok=True)
+                    _link(first, os.path.join(folder, file["file_name"]))
+            except Exception as e:
+                return {"pdc_study_id": file["pdc_study_id"], "file_name": file["file_name"],
+                        "patients": len(folders), "error": str(e) or type(e).__name__}
+
+        with ThreadPoolExecutor(max_workers=self.MAX_WORKERS) as executor:
+            failed = [f for f in executor.map(one, self.files().values()) if f]
+        if failed:
+            logging.error(
+                f"Could not download {len(failed)} PDC file(s). Everything else downloaded; run "
+                "the download again to retry only these:\n"
+                + "\n".join(f"  {f['pdc_study_id']} {f['file_name']} ({f['patients']} patient(s)): {f['error']}" for f in failed)
+            )
         return failed
 
 
