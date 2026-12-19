@@ -166,8 +166,9 @@ class TestCohortCreation:
         assert cohort.data.equals(sample_cohort_data)
         assert cohort.output_dir == temp_dir
 
+    @patch('app.med_minds.Aggregator')
     @patch('app.med_minds.db')
-    def test_build_cohort_returns_cohort_instance(self, mock_db, sample_cohort_data, temp_dir):
+    def test_build_cohort_returns_cohort_instance(self, mock_db, mock_aggregator_cls, sample_cohort_data, temp_dir):
         """Test that build_cohort returns a Cohort instance."""
         mock_db.get_minds_cohort.return_value = sample_cohort_data
 

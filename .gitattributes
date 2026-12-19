@@ -1,0 +1,3 @@
+* text=auto
+# The CloudFormation template embeds shell scripts, which CRLF would break
+*.yaml text eol=lf

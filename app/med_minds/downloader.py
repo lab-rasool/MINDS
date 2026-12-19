@@ -1,4 +1,5 @@
 import concurrent.futures
+import functools
 import io
 import json
 import logging
@@ -12,7 +13,6 @@ from itertools import chain
 from urllib.parse import urlparse
 
 import requests
-from google.cloud import storage
 from retry import retry
 from rich.console import Console
 from rich.logging import RichHandler
@@ -77,6 +77,7 @@ class GDCFileDownloader:
                 data=json.dumps({"ids": [file_uuids]}),
                 headers={"Content-Type": "application/json"},
             )
+            response.raise_for_status()
             response_head_cd = response.headers.get("Content-Disposition")
 
             if response_head_cd:
@@ -93,6 +94,7 @@ class GDCFileDownloader:
             logging.error(
                 f"Failed to download files for case ID {case_id}: {e}", exc_info=True
             )
+            raise  # so @retry tries again; swallowing it left the case's files silently missing
 
     def download_files_for_patient(self, patient_data):
         gdc_case_id = patient_data["gdc_case_id"]
@@ -166,6 +168,8 @@ class GDCFileDownloader:
                     source_folder_path = os.path.join(self.DATA_DIR, file_uuid)
                     if os.path.isdir(source_folder_path):
                         for item in os.listdir(source_folder_path):
+                            if os.path.exists(os.path.join(target_dir, item)):
+                                continue  # organized by an earlier run (a re-download)
                             try:
                                 shutil.move(
                                     os.path.join(source_folder_path, item), target_dir
@@ -174,9 +178,9 @@ class GDCFileDownloader:
                                 logging.error(
                                     f"An error occurred while moving {item} to {target_dir}: {e}"
                                 )
-                        os.rmdir(
+                        shutil.rmtree(
                             source_folder_path
-                        )  # Remove the now-empty file_uuid directory
+                        )  # Remove the file_uuid directory (only duplicates are left in it)
 
     def multi_download(self):
         """
@@ -375,356 +379,49 @@ class TCIAFileDownloader:
         self.find_and_process_series()
 
 
+@functools.cache
+def idc_client():
+    """IDC's client: the series index ships with idc-index, so building it makes no network call."""
+    from idc_index import IDCClient
+
+    return IDCClient()
+
+
 class IDCFileDownloader:
-    """
-    IDCFileDownloader - A utility class for downloading DICOM files from the Imaging Data Commons (IDC).
-    This class handles the full process of querying the IDC API, retrieving file manifests,
-    and downloading medical imaging files in parallel. It also maintains a local manifest
-    of downloaded files organized by patient ID and modality.
-    Attributes:
-        idc_api_preamble (str): Base URL for the IDC API.
-        save_directory (str): Directory where downloaded files and manifest will be stored.
-        MAX_WORKERS (int): Maximum number of concurrent threads for parallel operations.
-    Methods:
-        make_api_call: Makes API calls to IDC with automatic retries.
-        get_manifest_preview: Gets file manifest data based on provided filters.
-        get_query_preview: Gets metadata for studies matching provided filters.
-        merge_data: Combines manifest and query data into a unified structure.
-        download_dicom_files: Downloads DICOM files from Google Cloud Storage in parallel.
-        update_manifest: Updates the local manifest JSON file with new downloads.
-        generate_merged_data_for_case: Creates merged data for a specific case.
-        process_cases: Processes multiple cases in parallel for downloading.
-    Dependencies:
-        - requests: For API communication
-        - google.cloud.storage: For downloading files from Google Cloud Storage
-        - concurrent.futures: For parallel processing
-        - urllib.parse: For URL parsing
-        - os: For file system operations
-        - json: For manifest handling
-        - retry: For implementing retry logic on API calls
-        - itertools.chain: For flattening nested lists
+    """Download the IDC series listed in a cohort's manifest.
+
+    Files come from IDC's public AWS buckets through idc-index (s5cmd, unsigned requests) into
+    `<save_directory>/raw/<PatientID>/<Modality>/<SeriesInstanceUID>/`.
     """
 
     def __init__(self, save_directory, MAX_WORKERS=10, **kwargs):
-        self.idc_api_preamble = "https://api.imaging.datacommons.cancer.gov/v2"
         self.save_directory = save_directory
         self.MAX_WORKERS = MAX_WORKERS
-        self.include = kwargs.get("include", [])
-        self.exclude = kwargs.get("exclude", [])
-        self.modalities = [
-            "MG",
-            "MR",
-            "CT",
-            "SEG",
-            "RTSTRUCT",
-            "CR",
-            "SR",
-            "US",
-            "PT",
-            "DX",
-            "RTDOSE",
-            "RTPLAN",
-            "PR",
-            "REG",
-            "RWV",
-            "NM",
-            "KO",
-            "FUSION",
-            "OT",
-            "XA",
-            "SC",
-            "RF",
-        ]
+        self.include = kwargs.get("include") or []
+        self.exclude = kwargs.get("exclude") or []
 
-    @retry(tries=5, delay=2, backoff=2)
-    def make_api_call(self, url, params, body):
-        response = requests.post(url, params=params, json=body)
-        if response.status_code == 200:
-            data = response.json()
-            # For v2 API, handle pagination differently
-            if "manifest" in data:
-                # Check if there are more pages
-                next_page = data.get("next_page")
-                # Handle both old format (json_manifest) and new format (manifest_data)
-                manifest_key = "manifest_data" if "manifest_data" in data["manifest"] else "json_manifest"
-                if next_page:
-                    # Fetch all pages and combine results
-                    all_results = data["manifest"][manifest_key]
-                    while next_page:
-                        params["next_page"] = next_page
-                        next_response = requests.post(url, params=params, json=body)
-                        if next_response.status_code == 200:
-                            next_data = next_response.json()
-                            all_results.extend(next_data["manifest"][manifest_key])
-                            next_page = next_data.get("next_page")
-                        else:
-                            break
-                    data["manifest"][manifest_key] = all_results
-                    data["manifest"]["rowsReturned"] = len(all_results)
-            return data
-        else:
-            raise Exception(f"Request failed: {response.reason}")
-
-    def get_manifest_preview(self, filters):
-        url = f"{self.idc_api_preamble}/cohorts/manifest/preview"
-        params = dict(
-            sql=False,
-        )
-        body = {
-            "cohort_def": {
-                "name": "MINDS",
-                "description": "MINDS",
-                "filters": filters,
-            },
-            "fields": ["collection_id", "PatientID", "StudyInstanceUID", "SeriesInstanceUID", "SOPInstanceUID", "crdc_series_uuid", "gcs_url"]
-        }
-        return self.make_api_call(url, params, body)
-
-    def get_query_preview(self, filters):
-        url = f"{self.idc_api_preamble}/cohorts/query/preview"
-        params = dict(
-            sql=False,
-        )
-        cohort_def = {
-            "name": "testcohort",
-            "description": "Test description",
-            "filters": filters,
-        }
-        queryFields = {
-            "fields": [
-                "Modality",
-                "BodyPartExamined",
-                "StudyDescription",
-                "StudyInstanceUID",
-                "PatientID",
-                "Program",
-                "SeriesInstanceUID",
-                "SOPInstanceUID",
-                "SeriesDescription",
-                "SliceThickness",
-                "SeriesNumber",
-                "StudyDate",
-                "SOPClassUID",
-                "collection_id",
-                "AnatomicRegionSequence",
-                "SegmentedPropertyCategoryCodeSequence",
-                "SegmentedPropertyTypeCodeSequence",
-                "FrameOfReferenceUID",
-                "SegmentNumber",
-                "SegmentAlgorithmType",
-                "SUVbw",
-                "Volume",
-                "Diameter",
-                "Surface_area_of",
-                "Total_Lesion_Glycolysis",
-                "Standardized_Added_Metabolic_Activity",
-                "Percent_Within_First_Quarter_of_Intensity_Range",
-                "Percent_Within_Third_Quarter_of_Intensity_Range",
-                "Percent_Within_Fourth_Quarter_of_Intensity_Range",
-                "Percent_Within_Second_Quarter_of_Intensity_Range",
-                "Standardized_Added_Metabolic_Activity_Background",
-                "Glycolysis_Within_First_Quarter_of_Intensity_Range",
-                "Glycolysis_Within_Third_Quarter_of_Intensity_Range",
-                "Glycolysis_Within_Fourth_Quarter_of_Intensity_Range",
-                "Glycolysis_Within_Second_Quarter_of_Intensity_Range",
-                "Internal_structure",
-                "Sphericity",
-                "Calcification",
-                "Lobular_Pattern",
-                "Spiculation",
-                "Margin",
-                "Texture",
-                "Subtlety_score",
-                "Malignancy",
-                "Apparent_Diffusion_Coefficient",
-                "tcia_species",
-                "Manufacturer",
-                "ManufacturerModelName",
-                "license_short_name",
-            ]
-        }
-        body = {
-            "cohort_def": cohort_def,
-            "queryFields": queryFields,
-        }
-        return self.make_api_call(url, params, body)
-
-    def merge_data(self, manifest_data, query_data):
-        merged_data = []
-
-        # Create dictionaries to hold lists of entries for each Patient_ID
-        manifest_dict = {}
-        query_dict = {}
-
-        # Handle both old format (json_manifest) and new format (manifest_data)
-        manifest_key = "manifest_data" if "manifest_data" in manifest_data.get("manifest", {}) else "json_manifest"
-
-        # Populate manifest_dict
-        for manifest_entry in manifest_data.get("manifest", {}).get(manifest_key, []):
-            # Handle both old field name (Patient_ID) and new field name (PatientID)
-            patient_id = manifest_entry.get("PatientID") or manifest_entry.get("Patient_ID")
-            if patient_id not in manifest_dict:
-                manifest_dict[patient_id] = []
-            manifest_dict[patient_id].append(manifest_entry)
-
-        # Populate query_dict
-        for query_entry in query_data.get("query_results", {}).get("json", []):
-            patient_id = query_entry.get("PatientID")
-            if patient_id not in query_dict:
-                query_dict[patient_id] = []
-            query_dict[patient_id].append(query_entry)
-
-        # Merge the data
-        for patient_id, manifest_entries in manifest_dict.items():
-            if patient_id in query_dict:
-                query_entries = query_dict[patient_id]
-                for manifest_entry in manifest_entries:
-                    for query_entry in query_entries:
-                        merged_entry = {
-                            "Patient_ID": patient_id,
-                            # Handle both old field name (GCS_URL) and new field name (gcs_url)
-                            "GCS_URL": manifest_entry.get("gcs_url") or manifest_entry.get("GCS_URL"),
-                            "Modality": query_entry.get("Modality"),
-                        }
-                        if merged_entry not in merged_data:
-                            merged_data.append(merged_entry)
-        return merged_data
-
-    def download_dicom_files(self, merged_data):
-        client = storage.Client.create_anonymous_client()
-        aggregated_data = {}
-
-        # Step 1: Aggregate all patient data
-        for patient_data in merged_data:
-            patient_id = patient_data["Patient_ID"]
-            gcs_url = patient_data["GCS_URL"]
-            modality = patient_data["Modality"]
-            # Skip over "SM" modalities
-            if modality == "SM":
-                continue
-
-            # Apply include/exclude filters
-            if self.include and modality not in self.include:
-                continue
-            if self.exclude and modality in self.exclude:
-                continue
-
-            file_info = {"gcs_url": gcs_url, "modality": modality}
-
-            if patient_id in aggregated_data:
-                aggregated_data[patient_id].append(file_info)
-            else:
-                aggregated_data[patient_id] = [file_info]
-
-        # Step 2: Download DICOM files
-        def download_single_file(file_info, patient_id):
-            gcs_url = file_info["gcs_url"]
-            modality = file_info["modality"]
-
-            parsed_url = urlparse(gcs_url)
-            bucket_name = parsed_url.netloc
-            blob_name = parsed_url.path.lstrip("/")
-            save_path = os.path.join(
-                self.save_directory, "raw", patient_id, modality, blob_name
-            )
-            os.makedirs(os.path.dirname(save_path), exist_ok=True)
-
-            bucket = client.bucket(bucket_name)
-            blob = bucket.blob(blob_name)
-            blob.download_to_filename(save_path)
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
-            for patient_id, file_infos in aggregated_data.items():
-                for file_info in file_infos:
-                    executor.submit(download_single_file, file_info, patient_id)
-
-    def update_manifest(self, merged_data):
-        manifest_path = os.path.join(self.save_directory, "manifest.json")
-
-        # Read existing manifest
-        with open(manifest_path, "r") as f:
-            manifest_data = json.load(f) if os.path.exists(manifest_path) else []
-
-        # Create a dictionary for faster look-up
-        manifest_dict = {item.get("case_id"): item for item in manifest_data}
-
-        # Function to update a single manifest entry
-        def update_single_entry(patient_data):
-            patient_id = patient_data["Patient_ID"]
-            modality = patient_data["Modality"]
-            gcs_url = patient_data["GCS_URL"]
-            folder_name = urlparse(gcs_url).path.strip("/").split("/")[-2]
-
-            if modality == "SM":
-                return
-
-            # Apply include/exclude filters
-            if self.include and modality not in self.include:
-                return
-            if self.exclude and modality in self.exclude:
-                return
-
-            if patient_id in manifest_dict:
-                manifest_entry = manifest_dict[patient_id]
-                if modality not in manifest_entry:
-                    manifest_entry[modality] = []
-                if folder_name not in manifest_entry[modality]:
-                    manifest_entry[modality].append(folder_name)
-            else:
-                new_entry = {"case_id": patient_id, modality: [folder_name]}
-                manifest_data.append(new_entry)
-                manifest_dict[patient_id] = new_entry
-
-        with concurrent.futures.ThreadPoolExecutor(
-            max_workers=self.MAX_WORKERS
-        ) as executor:
-            for patient_data in merged_data:
-                executor.submit(update_single_entry, patient_data)
-
-        # Save the updated manifest back to disk
-        with open(manifest_path, "w") as f:
-            json.dump(manifest_data, f, indent=4)
-
-    def generate_merged_data_for_case(self, single_case_submitter_id):
-        filters = {"PatientID": [single_case_submitter_id[0]]}
-        manifest_data = self.get_manifest_preview(filters)
-        query_data = self.get_query_preview(filters)
-
-        if manifest_data and query_data:
-            return self.merge_data(manifest_data, query_data)
-        return None
-
-    def process_cases(self, case_submitter_ids):
-        """Process cases by reading IDC data directly from the manifest file.
-
-        This avoids re-querying the IDC API since the manifest was already generated
-        by the Aggregator with all necessary IDC imaging data.
-        """
-        # Read existing manifest
-        manifest_path = os.path.join(self.save_directory, "manifest.json")
-        with open(manifest_path, "r") as f:
-            manifest_data = json.load(f)
-
-        # Extract IDC files from manifest and prepare for download
-        all_merged_data = []
-        for patient_entry in manifest_data:
-            patient_id = patient_entry.get("PatientID")
-
-            # Process each modality in the patient entry
-            for key, value in patient_entry.items():
-                if key in ['PatientID', 'gdc_case_id'] or not isinstance(value, list):
+    def series_to_download(self):
+        with open(os.path.join(self.save_directory, "manifest.json")) as f:
+            manifest = json.load(f)
+        uids = []
+        for patient_entry in manifest:
+            for modality, files in patient_entry.items():
+                if not isinstance(files, list) or modality == "SM":
                     continue
+                if (self.include and modality not in self.include) or modality in self.exclude:
+                    continue
+                uids += [
+                    f["SeriesInstanceUID"]
+                    for f in files
+                    if isinstance(f, dict) and f.get("source") == "IDC" and f.get("SeriesInstanceUID")
+                ]
+        return list(dict.fromkeys(uids))
 
-                # Check if this modality contains IDC data (has gcs_url)
-                for file_entry in value:
-                    if 'gcs_url' in file_entry and file_entry.get('source') == 'IDC':
-                        merged_entry = {
-                            "Patient_ID": patient_id,
-                            "GCS_URL": file_entry['gcs_url'],
-                            "Modality": key,  # Use the key as the modality
-                        }
-                        all_merged_data.append(merged_entry)
-
-        if all_merged_data:
-            self.download_dicom_files(all_merged_data)
-            # Note: update_manifest is not needed since we're reading from the manifest
+    def process_cases(self, case_submitter_ids=None):
+        uids = self.series_to_download()
+        if uids:
+            idc_client().download_from_selection(
+                downloadDir=os.path.join(self.save_directory, "raw"),
+                seriesInstanceUID=uids,
+                dirTemplate="%PatientID/%Modality/%SeriesInstanceUID",
+            )

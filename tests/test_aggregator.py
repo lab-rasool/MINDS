@@ -42,7 +42,6 @@ class TestAggregator:
         assert aggregator.DATA_DIR == temp_dir
         assert aggregator.MAX_WORKERS == 8
         assert aggregator.GDC_BASE_URL == "https://api.gdc.cancer.gov/"
-        assert aggregator.IDC_BASE_URL == "https://api.imaging.datacommons.cancer.gov/v2"
 
     @responses.activate
     def test_gdc_files_success(self, sample_cohort_data, temp_dir, sample_gdc_response):
@@ -64,73 +63,13 @@ class TestAggregator:
         assert len(result['Aligned Reads']) == 1
         assert result['Aligned Reads'][0]['file_name'] == 'sample1.bam'
 
-    @responses.activate
-    def test_idc_files_success(self, sample_cohort_data, temp_dir):
-        """Test fetching IDC files successfully."""
-        manifest_response = {
-            "manifest": {
-                "json_manifest": [
-                    {
-                        "SeriesInstanceUID": "series-1",
-                        "Patient_ID": "TCGA-01",
-                        "GCS_URL": "gs://bucket/file1.dcm",
-                        "Collection_ID": "TCGA-LUAD",
-                        "CRDC_Series_GUID": "guid-1"
-                    }
-                ]
-            }
-        }
-
-        metadata_response = {
-            "query_results": {
-                "json": [
-                    {
-                        "SeriesInstanceUID": "series-1",
-                        "PatientID": "TCGA-01",
-                        "Modality": "CT",
-                        "StudyDescription": "Test Study",
-                        "SeriesDescription": "Test Series"
-                    }
-                ]
-            }
-        }
-
-        # Mock manifest endpoint
-        responses.add(
-            responses.POST,
-            "https://api.imaging.datacommons.cancer.gov/v2/cohorts/manifest/preview",
-            json=manifest_response,
-            status=200
-        )
-
-        # Mock query endpoint
-        responses.add(
-            responses.POST,
-            "https://api.imaging.datacommons.cancer.gov/v2/cohorts/query/preview",
-            json=metadata_response,
-            status=200
-        )
-
-        aggregator = Aggregator(sample_cohort_data, temp_dir)
-        result = aggregator.idc_files(['TCGA-01'])
-
-        assert result is not None
-        assert 'manifest' in result
-        assert 'metadata' in result
-
-    @responses.activate
-    def test_idc_files_failure(self, sample_cohort_data, temp_dir):
-        """Test IDC API failure handling."""
-        responses.add(
-            responses.POST,
-            "https://api.imaging.datacommons.cancer.gov/v2/cohorts/manifest/preview",
-            status=500
-        )
-
-        aggregator = Aggregator(sample_cohort_data, temp_dir)
-        result = aggregator.idc_files(['TCGA-01'])
-
-        assert result is None
+    def test_idc_files(self, sample_cohort_data, temp_dir, sample_idc_index):
+        """Test looking up a patient's series in IDC's series index."""
+        with patch('app.med_minds.aggregator.idc_client', return_value=MagicMock(index=sample_idc_index)):
+            aggregator = Aggregator(sample_cohort_data, temp_dir)
+            result = aggregator.idc_files(['TCGA-01'])
+            assert [s['SeriesInstanceUID'] for s in result] == ['series-uid-1', 'series-uid-2']
+            assert aggregator.idc_files(['TCGA-03']) == []
 
     def test_add_or_update_entry_new_patient(self, sample_cohort_data, temp_dir):
         """Test adding entry for new patient."""
@@ -171,89 +110,50 @@ class TestAggregator:
         assert 'CT' in aggregator.structured_manifest_all_modalities[0]
         assert 'MR' in aggregator.structured_manifest_all_modalities[0]
 
-    def test_format_idc_response(self, sample_cohort_data, temp_dir):
-        """Test formatting IDC response."""
+    def test_format_idc_response(self, sample_cohort_data, temp_dir, sample_idc_index):
+        """Test adding idc-index rows to the manifest by modality."""
         aggregator = Aggregator(sample_cohort_data, temp_dir)
+        aggregator.format_idc_response([sample_idc_index.to_dict("records")[:3]])
 
-        idc_response = [
-            {
-                "manifest": {
-                    "manifest": {
-                        "json_manifest": [
-                            {
-                                "SeriesInstanceUID": "series-1",
-                                "Patient_ID": "TCGA-01",
-                                "GCS_URL": "gs://bucket/file.dcm",
-                                "Collection_ID": "TCGA-LUAD",
-                                "CRDC_Series_GUID": "guid-1"
-                            }
-                        ]
-                    }
-                },
-                "metadata": {
-                    "query_results": {
-                        "json": [
-                            {
-                                "SeriesInstanceUID": "series-1",
-                                "Modality": "CT",
-                                "StudyDescription": "Study",
-                                "SeriesDescription": "Series"
-                            }
-                        ]
-                    }
-                }
-            }
-        ]
-
-        aggregator.format_idc_response(idc_response)
-
-        assert len(aggregator.structured_manifest_all_modalities) == 1
-        assert aggregator.structured_manifest_all_modalities[0]['PatientID'] == 'TCGA-01'
-        assert 'CT' in aggregator.structured_manifest_all_modalities[0]
+        manifest = aggregator.structured_manifest_all_modalities
+        assert [m['PatientID'] for m in manifest] == ['TCGA-01']  # TCGA-02 has only SM, which MINDS skips
+        ct, mr = manifest[0]['CT'][0], manifest[0]['MR'][0]
+        assert ct['source'] == 'IDC'
+        assert ct['file_size'] == 10 * 1024 * 1024
+        assert ct['series_aws_url'] == 's3://idc-open-data/idc-series-1/*'
+        assert 'PatientID' not in ct and 'Modality' not in ct
+        assert 'SeriesDescription' not in mr  # missing values are dropped
+        json.dumps(manifest)  # the manifest is written as JSON
 
     @patch('app.med_minds.aggregator.ThreadPoolExecutor')
     @patch('app.med_minds.aggregator.Progress')
     def test_generate_manifest_with_idc(self, mock_progress_cls, mock_executor_cls,
-                                        sample_cohort_data, temp_dir):
+                                        sample_cohort_data, temp_dir, sample_idc_index):
         """Test manifest generation with IDC."""
-        # Mock Progress
-        mock_progress = MagicMock()
-        mock_progress_cls.return_value.__enter__.return_value = mock_progress
-        mock_progress_cls.return_value.__exit__.return_value = None
-
-        # Mock ThreadPoolExecutor
+        mock_progress_cls.return_value.__enter__.return_value = MagicMock()
         mock_executor = MagicMock()
         mock_executor_cls.return_value.__enter__.return_value = mock_executor
 
-        # Mock futures for GDC
+        # GDC lookups, one per case
         mock_gdc_future = MagicMock()
         mock_gdc_future.result.return_value = {
             "PatientID": "TCGA-01",
             "gdc_case_id": "case-1",
             "Clinical Supplement": [{"file_id": "file-1"}]
         }
+        mock_executor.submit.return_value = mock_gdc_future
 
-        # Mock futures for IDC
-        mock_idc_future = MagicMock()
-        mock_idc_future.result.return_value = None
-
-        mock_executor.submit.side_effect = [mock_gdc_future, mock_gdc_future, mock_gdc_future,
-                                             mock_idc_future, mock_idc_future, mock_idc_future]
-
-        # Mock as_completed
-        with patch('app.med_minds.aggregator.as_completed') as mock_as_completed, \
-             patch('builtins.open', mock_open(read_data='[]')) as mock_file, \
+        with patch('app.med_minds.aggregator.as_completed', return_value=[mock_gdc_future]), \
+             patch('app.med_minds.aggregator.idc_client', return_value=MagicMock(index=sample_idc_index)), \
+             patch('builtins.open', mock_open(read_data='[]')), \
              patch('json.dump') as mock_json_dump:
-            mock_as_completed.side_effect = [
-                [mock_gdc_future, mock_gdc_future, mock_gdc_future],
-                [mock_idc_future, mock_idc_future, mock_idc_future]
-            ]
-
             aggregator = Aggregator(sample_cohort_data, temp_dir)
             aggregator.generate_manifest(use_idc=True)
 
             # Verify JSON dump was called (manifest was written)
             assert mock_json_dump.call_count >= 2
+            idc_patients = {m['PatientID'] for m in aggregator.structured_manifest_all_modalities}
+            assert idc_patients == {'TCGA-01'}  # TCGA-99 is not in the cohort
 
     @responses.activate
     def test_tcia_files_deprecated_warning(self, sample_cohort_data, temp_dir):

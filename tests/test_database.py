@@ -4,6 +4,7 @@ Tests for the DatabaseManager class.
 import os
 import pytest
 import pandas as pd
+import psycopg2
 from unittest.mock import Mock, MagicMock, patch, mock_open
 from app.med_minds.database import DatabaseManager, StatusManager, DummyStatus
 
@@ -89,8 +90,34 @@ class TestDatabaseManager:
             'DATABASE': 'test_db'
         }):
             db = DatabaseManager()
-            mock_connect.assert_called_once()
+            mock_connect.assert_not_called()  # connects on first use
             assert db.connection == mock_connection
+            assert db.connection == mock_connection
+            mock_connect.assert_called_once()
+
+    @patch('app.med_minds.database.load_dotenv')
+    def test_minds_db_variables(self, mock_load_dotenv):
+        """Test that MINDS_DB_* variables configure the connection."""
+        with patch.dict(os.environ, {
+            'MINDS_DB_HOST': 'db.example.org',
+            'MINDS_DB_PORT': '5433',
+            'MINDS_DB_USER': 'reader',
+            'MINDS_DB_PASSWORD': 'secret',
+            'MINDS_DB_NAME': 'minds',
+        }):
+            db = DatabaseManager()
+
+        assert db.config == {'host': 'db.example.org', 'port': '5433', 'user': 'reader',
+                             'password': 'secret', 'database': 'minds'}
+
+    @patch('app.med_minds.database.load_dotenv')
+    @patch('app.med_minds.database.psycopg2.connect', side_effect=psycopg2.OperationalError("no route to host"))
+    def test_connection_failure_raises(self, mock_connect, mock_load_dotenv):
+        """Test that a failed connection raises on first use instead of leaving connection as None."""
+        db = DatabaseManager()
+
+        with pytest.raises(ConnectionError):
+            db.execute("SELECT 1", use_status=False)
 
     @patch('app.med_minds.database.load_dotenv')
     @patch('app.med_minds.database.psycopg2.connect')
@@ -292,3 +319,46 @@ class TestDatabaseManager:
             assert 'col_with_dots' in result.columns
             assert 'col_with_dashes' in result.columns
             assert 'col_with_spaces' in result.columns
+
+
+class TestDatabaseUpdate:
+    """Tests for DatabaseManager.update."""
+
+    @patch('app.med_minds.database.load_dotenv')
+    @patch('app.med_minds.database.psycopg2.connect')
+    def test_update_replaces_tables(self, mock_connect, mock_load_dotenv, temp_dir):
+        """Test that each file loads into a staging table that replaces the live one at the commit."""
+        conn = mock_connect.return_value
+        cursor = conn.cursor.return_value.__enter__.return_value
+        folder = os.path.join(temp_dir, "tmp")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "clinical.tsv"), "w") as f:
+            f.write("cases.case_id\tage\nc1\t'--\nc2\t50\n")
+
+        db = DatabaseManager()
+        with patch('app.med_minds.database.psycopg2.extras.execute_values') as mock_values:
+            db.update(folder)
+
+        assert [c.args[0] for c in cursor.execute.call_args_list] == [
+            "DROP TABLE IF EXISTS clinical__new",
+            'CREATE TABLE clinical__new ("cases_case_id" TEXT, "age" TEXT)',
+            "DROP TABLE IF EXISTS clinical",
+            "ALTER TABLE clinical__new RENAME TO clinical",
+        ]
+        assert list(mock_values.call_args.args[2]) == [("c1", None), ("c2", "50")]  # '-- is NULL
+        conn.commit.assert_called_once()
+        conn.rollback.assert_not_called()
+        assert not os.path.exists(folder)  # the extracted files are cleaned up
+
+    @patch('app.med_minds.database.load_dotenv')
+    @patch('app.med_minds.database.psycopg2.connect')
+    def test_update_refuses_empty_folder(self, mock_connect, mock_load_dotenv, temp_dir):
+        """Test that an empty download never replaces the data with nothing."""
+        conn = mock_connect.return_value
+        db = DatabaseManager()
+
+        with pytest.raises(ValueError):
+            db.update(os.path.join(temp_dir, "tmp"))
+
+        conn.commit.assert_not_called()
+        conn.rollback.assert_called_once()

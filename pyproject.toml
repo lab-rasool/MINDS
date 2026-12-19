@@ -4,20 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "med-minds"
-version = "0.2.1"
+version = "0.3.0"
 description = "A package for downloading and processing multimodal oncology data from the MINDS database"
 readme = "README.md"
 authors = [
     {name = "Aakash Tripathi", email = "aakash.tripathi@moffitt.org"}
 ]
-requires-python = ">=3.7"
+requires-python = ">=3.10"
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.7",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -30,43 +27,14 @@ classifiers = [
 ]
 
 dependencies = [
-    "cachetools",
-    "certifi",
-    "charset-normalizer",
-    "google-api-core",
-    "google-api-python-client",
-    "google-auth-httplib2",
-    "google-cloud-bigquery",
-    "google-cloud-core",
-    "google-cloud-storage",
-    "google-crc32c",
-    "google-resumable-media",
-    "googleapis-common-protos",
-    "grpcio",
-    "httplib2",
-    "hurry.filesize",
-    "idna",
-    "packaging",
-    "proto-plus",
-    "protobuf",
-    "pyasn1",
-    "pyasn1-modules",
-    "pyparsing",
-    "requests",
-    "rsa",
-    "six",
-    "tqdm",
-    "uritemplate",
-    "urllib3",
-    "google-auth",
-    "retry",
+    "idc-index>=0.14",
     "numpy",
     "pandas",
-    "python-dotenv",
-    "sqlalchemy",
     "psycopg2-binary",
-    "cryptography",
-    "rich"
+    "python-dotenv",
+    "requests",
+    "retry",
+    "rich",
 ]
 
 [project.urls]
