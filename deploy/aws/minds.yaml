@@ -35,8 +35,11 @@ Parameters:
     Type: String
     Default: main
   AmiId:
-    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
-    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+    Description: >-
+      Amazon Linux 2023 arm64 AMI. Changing it replaces the instance and wipes its disk, so keep it on updates
+      (dnf patches the OS). Latest: aws ssm get-parameter --name
+      /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64 --query Parameter.Value --output text
+    Type: AWS::EC2::Image::Id
 
 Conditions:
   HasEndpointsSg: !Not [!Equals [!Ref EndpointsSecurityGroupId, ""]]

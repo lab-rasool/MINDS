@@ -22,10 +22,14 @@ The instance accepts no inbound connections, and its only outbound access is HTT
 ## Deploy
 
 ```bash
+AMI=$(aws ssm get-parameter --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64 \
+  --query Parameter.Value --output text)
 aws cloudformation deploy --stack-name minds --template-file deploy/aws/minds.yaml --capabilities CAPABILITY_IAM \
-  --parameter-overrides VpcId=vpc-... InstanceSubnetId=subnet-... DbSubnetIds=subnet-...,subnet-... \
+  --parameter-overrides AmiId=$AMI VpcId=vpc-... InstanceSubnetId=subnet-... DbSubnetIds=subnet-...,subnet-... \
   EndpointsSecurityGroupId=sg-...   # leave this one out if AWS APIs go through the NAT
 ```
+
+Keep `AmiId` the same on later updates. A new AMI replaces the instance and wipes its disk, including home folders and cohort downloads. The database is unaffected. The OS gets patches through `dnf`.
 
 `*.params.json` files in this folder are gitignored. Keep your account's parameter values in one, and pass it with `--parameters file://...` to `create-stack` or `create-change-set`.
 
