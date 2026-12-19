@@ -1,5 +1,4 @@
 import os
-import numpy as np
 import pandas as pd
 from dotenv import load_dotenv
 import psycopg2
@@ -269,8 +268,7 @@ class DatabaseManager:
                 for file in files:
                     table_name = file.split(".")[0]
                     staging = f"{table_name}__new"
-                    df = pd.read_csv(f"{temp_folder}/{file}", sep="\t", dtype=str)
-                    df.replace("'--", np.nan, inplace=True)
+                    df = pd.read_csv(f"{temp_folder}/{file}", sep="\t", dtype=str, na_values=["'--"])
 
                     # Sanitize column names
                     df.columns = [
